@@ -27,7 +27,10 @@ mecanismo vazio: ele começa a pagar depois de umas dez sessões registradas, qu
 ## Dois canais de entrega, e por quê
 
 **Plugin** — entrega os hooks e as skills para a sessão do Claude Code. O marketplace se
-chama `harness-casso`; o plugin, `harness-memoria`. Duas formas de registrar, e **só uma por
+chama `harness-casso`; o plugin, `harness-memoria`. **No Núcleo de Inovação não há passo
+manual:** o painel do Claude Enterprise instala o plugin, obrigatório, em todo membro do grupo
+"Núcleo de Inovação (NI)" (`extraKnownMarketplaces` + `enabledPlugins` na configuração
+gerenciada do grupo). Fora do grupo, há Duas formas de registrar, e **só uma por
 vez**: um usuário registra um único marketplace por nome, então o segundo `add` substitui o
 primeiro.
 
@@ -36,16 +39,30 @@ primeiro.
 claude plugin marketplace add ~/Projects/harness-memoria
 
 # b) GitHub — o que funciona em outra máquina
-claude plugin marketplace add cassoli-filipe/harness-memoria
+claude plugin marketplace add inovacao-polijunior/harness-memoria
 
 claude plugin install harness-memoria@harness-casso --scope user
 ```
 
-**Pacote Python** — entrega o motor de auditoria para o CI.
+**Auditoria** — o motor que o CI roda. Funciona em projeto de qualquer stack (Go, Java,
+Flutter, só documentação), sem instalar nada no projeto; só precisa do `uv` na máquina ou no
+runner (`astral-sh/setup-uv` no GitHub Actions):
 
 ```bash
-uv add --dev "harness-memoria @ git+https://github.com/cassoli-filipe/harness-memoria"
-uv run python -m harness_memoria.auditar
+uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+```
+
+Sem `uv`, na máquina de quem já tem o plugin (os hooks já exigem um Python 3.9+), o mesmo
+código roda direto do plugin: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m
+harness_memoria.auditar` (`py` no lugar de `python3` no Windows). No CI isso não serve,
+porque `${CLAUDE_PLUGIN_ROOT}` só existe dentro do Claude Code.
+
+Projeto Python que queira fixar a versão do auditor no próprio lock pode, em vez disso,
+instalá-lo como dependência de desenvolvimento:
+
+```bash
+uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria"
+uv run harness-auditar
 ```
 
 `git+https`, não `git+ssh`: o repositório é público (`gh repo view` confirma), e um runner
@@ -53,21 +70,16 @@ de CI recém-configurado não tem chave — a receita com `ssh://` falha com `Pe
 (publickey)` no primeiro `uv sync` do projeto que acabou de adotar o harness. Troque para
 `git+ssh` só se o repositório virar privado e a máquina que roda o `uv add` tiver a chave.
 
-**`uv run`, não `python` nu, na segunda linha.** `uv add --dev` instala o pacote dentro do
-`.venv` do projeto; o `python` do PATH não o enxerga. Reproduzido: `uv init` + `uv add --dev
-"harness-memoria @ file:///…"` seguido de `python -m harness_memoria.auditar` (sem `uv run`)
-devolve `ModuleNotFoundError: No module named 'harness_memoria'`; com `uv run` na frente,
-funciona — é o mesmo binário `harness-auditar` que o `pyproject.toml` expõe como script, então
-`uv run harness-auditar` também serve. Onde o projeto consumidor não usa `uv`, a forma
-equivalente é `python -m harness_memoria.auditar` com o venv do projeto **ativo** — a falha
-não é do módulo, é de qual interpretador o invoca.
+**`uv run`, não `python` nu, nesse caso.** `uv add --dev` instala o pacote dentro do
+`.venv` do projeto, que o `python` do PATH não enxerga: sem `uv run` na frente, dá
+`ModuleNotFoundError: No module named 'harness_memoria'` (reproduzido).
 
-Dois canais porque `${CLAUDE_PLUGIN_ROOT}` é efêmero e muda a cada atualização do plugin:
+O CI não usa o caminho do plugin porque `${CLAUDE_PLUGIN_ROOT}` é efêmero e muda a cada atualização do plugin:
 o CI não pode depender dele. É o mesmo código, consumido de duas formas — não são duas
 implementações.
 
 **`--corrigir` faz a parte mecânica antes de auditar.** Hoje isso é a rotação mensal do
-diário: `uv run python -m harness_memoria.auditar --corrigir` move o mês fechado para
+diário: `uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar --corrigir` move o mês fechado para
 `docs/diario/arquivo/` (`git mv` quando rastreado), cria o mês novo com o cabeçalho, troca o
 ponteiro do CLAUDE.md e imprime cada ação sob `Correções mecânicas:`. Não faz `git add`
 nem commit, e o CI não deve rodá-lo — o CI é a rede para quem esqueceu. Opção desconhecida agora
@@ -81,7 +93,7 @@ entrada automática do mês criava o arquivo novo e a auditoria passava com o m�
 **`--propor-mapa` imprime um rascunho do mapa "Qual ADR ler" e não audita.** Desde o ADR-0009
 o agente recebe, ao editar um arquivo, os ADRs que o mapa aponta para o caminho; uma linha que
 cobre uma pasta grande com mais de 10 ADRs entrega regras sem relação com o arquivo, aos
-pedaços, e a auditoria avisa. `uv run python -m harness_memoria.auditar --propor-mapa` divide
+pedaços, e a auditoria avisa. `harness-auditar --propor-mapa` divide
 cada linha assim pelas pastas e arquivos que os ADRs citam e lista à parte o que precisa de
 julgamento. Não escreve nada: o mapa é política do projeto.
 O mapa pode morar em arquivo próprio (`docs/adr/mapa-por-caminho.md`), com a seção do
@@ -180,13 +192,12 @@ inteiro.
 A auditoria faz o oposto: sem config ela **reprova**. Quem a roda pediu por ela, e um passo
 de CI verde que não auditou nada é o pior resultado possível para um cheque.
 
-**Pré-requisito silencioso: o nome `python` precisa resolver no PATH.** Todos os
-registros de `hooks.json` usam `"command": "python"`, nunca `python3` — no Windows o
-instalador oficial não cria um `python3.exe`, então não há como usar as duas grafias. Em
-macOS ≥ 12.3 e em Debian/Ubuntu sem o pacote `python-is-python3`, `python` não existe: o
-hook não roda, o `.env` não é bloqueado, e nada avisa — é indistinguível do gate normal
-(inerte por falta de config). Se a instalação parecer não fazer nada, rode `command -v
-python` (ou `where python` no Windows) antes de suspeitar do harness.
+**Pré-requisito: um Python 3.9 ou mais novo, com qualquer um dos três nomes.** Cada hook
+procura `py` (o lançador do Windows, testado antes para não cair no atalho da Microsoft
+Store), `python3` (macOS e Linux) e `python`, nessa ordem (ADR-0015). O `/usr/bin/python3`
+que vem com as Command Line Tools do macOS (3.9) basta. Se nenhum existir, o `SessionStart`
+de um projeto com harness avisa na sessão que a memória e as guardas estão desligadas; os
+outros hooks saem calados.
 
 ## As invioláveis não são copiadas
 

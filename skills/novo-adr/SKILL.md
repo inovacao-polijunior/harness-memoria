@@ -71,11 +71,11 @@ Faça **uma pergunta por vez**. Não despeje um formulário.
 ## Fase 3 — Verificar
 
 ```bash
-uv run python -m harness_memoria.auditar
+uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
 ```
 
-(`uv run`, não `python` nu: o pacote foi instalado no `.venv` do projeto por `uv add --dev`,
-que o `python` do PATH não enxerga. Onde o projeto não usa `uv`, ative o venv antes.)
+(Qualquer stack. Projeto que instalou o auditor com `uv add --dev`: `uv run harness-auditar`.
+Os outros caminhos estão na skill `auditar-docs`.)
 
 Precisa sair com 0. Se falhar, corrija antes de terminar.
 

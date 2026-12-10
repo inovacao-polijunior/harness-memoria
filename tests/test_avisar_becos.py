@@ -168,7 +168,14 @@ def test_pacote_quebrado_sai_0(tmp_path: Path, raiz: Path):
     shutil.copytree(SRC, src, ignore=shutil.ignore_patterns("__pycache__"))
     alvo = src / "harness_memoria" / "config.py"
     alvo.write_text(alvo.read_text(encoding="utf-8") + "\ndef quebrado(:\n", encoding="utf-8")
-    r = _rodar(raiz, CONSULTAS["modal"], hook=src / "harness_memoria" / "hooks" / HOOK.name)
+    # stderr em UTF-8: no Windows o console é cp1252 e o acento da mensagem do SyntaxError
+    # quebrava a leitura do teste (stderr None), não o hook.
+    r = _rodar(
+        raiz,
+        CONSULTAS["modal"],
+        hook=src / "harness_memoria" / "hooks" / HOOK.name,
+        env_extra={"PYTHONIOENCODING": "utf-8"},
+    )
     assert r.returncode == 0
     assert r.stdout.strip() == ""
     assert "Traceback" not in r.stderr, r.stderr

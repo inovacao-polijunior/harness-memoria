@@ -58,18 +58,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.12 é o que os runners rodam por padrão; 3.10 é o piso declarado em
+        # 3.12 é o que os runners rodam por padrão; 3.9 é o piso declarado em
         # `requires-python` no `pyproject.toml` — sem testá-lo, o piso era chute (achado 8
         # do crítico de completude). Testa o piso EXATO, não uma versão abaixo dele: uma
         # versão fora do que o projeto promete suportar não removeria o chute, criaria um
         # novo — se a versão mínima mudar de novo, este valor tem de acompanhar.
-        python-version: ["3.10", "3.12"]
+        python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-      # O `python` puro, sem venv nem dependência: é assim que o Claude Code roda os hooks.
+      # O `actions/setup-python` não tem o 3.9 para a imagem atual do Ubuntu; o `uv` baixa um
+      # Python standalone de qualquer versão. O venv vazio só põe `python` e `python3` no PATH.
+      - uses: astral-sh/setup-uv@v9.0.0
+      - name: Python ${{ matrix.python-version }} no PATH
+        run: |
+          uv venv -p "${{ matrix.python-version }}" "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      # O `python` puro, sem dependência instalada: é assim que o Claude Code roda os hooks.
       # Se algum import de terceiro entrar no pacote por engano, este job é quem pega.
       - name: Montar um projeto consumidor a partir do template
         # O mesmo montador dos scaffolds das evals (`evals/_comum/consumidor.sh`): dois
@@ -139,7 +143,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, sys
+          import json, re, sys
           from pathlib import Path
 
           falhas = []
@@ -163,11 +167,9 @@ jobs:
           for evento, entradas in hk["hooks"].items():
               for entrada in entradas:
                   for h in entrada["hooks"]:
-                      for arg in h.get("args", []):
-                          if "${CLAUDE_PLUGIN_ROOT}" not in arg:
-                              continue
+                      # Forma shell (ADR-0015): o script vem entre aspas no `command`.
+                      for rel in re.findall(r'"\$\{CLAUDE_PLUGIN_ROOT\}/([^"]+\.py)"', h["command"]):
                           alvos += 1
-                          rel = arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
                           if not Path(rel).exists():
                               falhas.append(f"hooks.json ({evento}) aponta para `{rel}`, que não existe")
           # 7: SubagentStart (reusa session_start.py, bloco reduzido) e PreCompact entraram na

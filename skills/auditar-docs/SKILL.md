@@ -7,12 +7,12 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 # Auditar a documentação
 
 ```bash
-uv run python -m harness_memoria.auditar
+uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
 ```
 
-(`uv run`, não `python` nu: se o pacote foi instalado com `uv add --dev`, ele vive no
-`.venv` do projeto, e o `python` do PATH não o enxerga — `uv run` resolve o interpretador
-certo. Onde o projeto não usa `uv`, ative o venv e rode `python -m harness_memoria.auditar`.)
+(Vale para projeto de qualquer stack. Se o projeto instalou o auditor com `uv add --dev`, use
+`uv run harness-auditar`. Sem `uv` na máquina: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3
+-m harness_memoria.auditar`, com `py` no lugar de `python3` no Windows.)
 
 Saída 0 = aprovado. Aviso não reprova o build; **falha reprova**. Corrija as falhas, não as
 silencie.
@@ -106,11 +106,12 @@ cheque não olha.
 
 **`rotação pendente`** / **`CLAUDE.md não aponta para o diário do mês corrente`** — virou o
 mês. As duas aparecem juntas e a correção é mecânica: rode o mesmo comando da auditoria com
-`--corrigir` (`uv run python -m harness_memoria.auditar --corrigir`). Ele move o mês fechado
+`--corrigir` (`uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar --corrigir`). Ele move o mês fechado
 para `arquivo/`, cria o mês novo com o cabeçalho e troca o ponteiro do CLAUDE.md, imprime
 cada ação sob **`Correções mecânicas:`** e audita em seguida. Confira que esse cabeçalho
 apareceu: se a saída for `opção desconhecida`, o pacote instalado no projeto é anterior ao
-`--corrigir` — atualize-o (`uv sync --upgrade-package harness-memoria`) em vez de fazer a
+`--corrigir` — atualize-o (com `uvx`, acrescente `--refresh`; com `uv add`, rode `uv sync
+--upgrade-package harness-memoria`) em vez de fazer a
 rotação à mão. O que sobrar na lista de falhas depois disso (destino já existente em
 `arquivo/`, CLAUDE.md sem ponteiro nenhum) exige decisão sua. Inclua os arquivos movidos e o
 CLAUDE.md no commit — o comando não faz `git add` (só o `git mv` entra no stage sozinho). A partir do dia `diario.dia_limite_rotacao`

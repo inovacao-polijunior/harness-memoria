@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -732,3 +733,13 @@ def _primeira_frase(item: str) -> str:
             return negrito
     corte = _FIM_DE_FRASE.search(item)
     return (item[: corte.start()] if corte else item).strip()
+
+
+def _par_com_mascara(linhas: list[str], mascara: list[bool]) -> Iterator[tuple[str, bool]]:
+    """`zip(linhas, mascara, strict=True)` sem depender do Python 3.10.
+
+    Os hooks rodam com o Python do PATH, e o do macOS (/usr/bin/python3) é o 3.9.
+    """
+    if len(linhas) != len(mascara):
+        raise ValueError(f"máscara com {len(mascara)} itens para {len(linhas)} linhas")
+    return zip(linhas, mascara)  # noqa: B905 — tamanho conferido acima; strict= é 3.10+

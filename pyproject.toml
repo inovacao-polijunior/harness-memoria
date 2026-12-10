@@ -9,9 +9,12 @@ readme = "README.md"
 # (`datetime.UTC`, `tomllib`, `StrEnum`, `Self`, `except*` — checado com grep, zero
 # ocorrências). O número velho (>=3.11) não vinha de nada medido e bloqueava `uv add` num
 # projeto consumidor em 3.10, que é versão comum de produção (Django/Streamlit), sem
-# ganhar nada em troca. `target-version = "py310"` abaixo tem de acompanhar esta linha,
+# ganhar nada em troca. `target-version = "py39"` abaixo tem de acompanhar esta linha,
 # senão as regras UP passam a sugerir sintaxe que a versão mínima declarada não tem.
-requires-python = ">=3.10"
+# 2026-12-10 (ADR-0015): >=3.9, medido — a suíte inteira passa no /usr/bin/python3 do macOS
+# (3.9.6), depois de trocar os três `zip(strict=True)` por `config._par_com_mascara`. É o
+# Python que todo Mac com as Command Line Tools já tem, e o hook acha `python3` sozinho.
+requires-python = ">=3.9"
 # Sem `version`: quem consome pin por SHA de commit (git dependency), e o plugin
 # se versiona pelo mesmo SHA. Um número aqui exigiria bump a cada correção para
 # que os consumidores a recebessem — ver `docs` de versionamento de plugin.
@@ -45,7 +48,7 @@ packages = ["src/harness_memoria"]
 # apontamentos era comentário estourando por 1 a 5 caracteres, o que empurra para encurtar
 # a explicação em vez de o código.
 line-length = 100
-target-version = "py310"
+target-version = "py39"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

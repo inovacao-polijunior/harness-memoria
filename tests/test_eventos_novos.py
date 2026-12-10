@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -187,16 +188,22 @@ def _hooks_json() -> dict:
     return json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
 
 
+_ALVO = re.compile(r'"\$\{CLAUDE_PLUGIN_ROOT\}/([^"]+\.py)"')
+
+
+def _scripts(h: dict) -> list[str]:
+    """Caminhos relativos dos scripts Python que o comando do hook executa (ADR-0015)."""
+    return _ALVO.findall(h["command"])
+
+
 def _alvos(hk: dict) -> list[tuple[str, str, dict]]:
     """`(evento, caminho_relativo, objeto_do_hook)` de toda entrada que aponta pro plugin."""
     saida = []
     for evento, entradas in hk["hooks"].items():
         for entrada in entradas:
             for h in entrada["hooks"]:
-                for arg in h.get("args", []):
-                    if "${CLAUDE_PLUGIN_ROOT}" in arg:
-                        rel = arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
-                        saida.append((evento, rel, h))
+                for rel in _scripts(h):
+                    saida.append((evento, rel, h))
     return saida
 
 
@@ -221,7 +228,7 @@ def test_user_prompt_submit_aponta_para_avisar_becos_sincrono():
     entradas = hk["hooks"].get("UserPromptSubmit")
     assert entradas, "UserPromptSubmit não registrado"
     (h,) = [h for e in entradas for h in e["hooks"]]
-    assert h["args"] == ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/avisar_becos.py"]
+    assert _scripts(h) == ["src/harness_memoria/hooks/avisar_becos.py"]
     assert h["timeout"] == 5
     assert "async" not in h
 
@@ -231,11 +238,7 @@ def test_precompact_aponta_para_o_script_novo_com_o_matcher_de_trigger():
     entradas = hk["hooks"].get("PreCompact")
     assert entradas, "PreCompact não registrado"
     assert entradas[0]["matcher"] == "manual|auto"
-    caminhos = [
-        arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
-        for h in entradas[0]["hooks"]
-        for arg in h.get("args", [])
-    ]
+    caminhos = [rel for h in entradas[0]["hooks"] for rel in _scripts(h)]
     assert "src/harness_memoria/hooks/pre_compact.py" in caminhos
 
 
@@ -247,11 +250,7 @@ def test_subagent_start_aponta_para_session_start_sem_arquivo_novo():
     hk = _hooks_json()
     entradas = hk["hooks"].get("SubagentStart")
     assert entradas, "SubagentStart não registrado"
-    caminhos = [
-        arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
-        for h in entradas[0]["hooks"]
-        for arg in h.get("args", [])
-    ]
+    caminhos = [rel for h in entradas[0]["hooks"] for rel in _scripts(h)]
     assert "src/harness_memoria/hooks/session_start.py" in caminhos
 
 
@@ -266,7 +265,7 @@ def test_nenhum_hook_por_ferramenta_alem_da_guarda():
     assert "PostToolUse" not in hk["hooks"]
     (pre,) = hk["hooks"]["PreToolUse"]
     (h,) = pre["hooks"]
-    assert h["args"] == ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/guardar.py"]
+    assert _scripts(h) == ["src/harness_memoria/hooks/guardar.py"]
     assert "async" not in h, "guarda que bloqueia não pode ser async (ADR-0003)"
 
 

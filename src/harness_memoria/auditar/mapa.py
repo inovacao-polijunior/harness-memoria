@@ -44,7 +44,22 @@ _MAX_CASAMENTOS_POR_TOKEN = 3
 #: módulo vivo (no rede-inspira, `ingest/bronze.py`) e ganha linha própria.
 _COM_DATA_NO_NOME = re.compile(r"\d{8,}[_-]")
 
-_PASTAS_IGNORADAS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+#: Saída de build e dependências baixadas, de qualquer stack. Pastas com ponto no começo
+#: (`.gradle`, `.dart_tool`, `.next`) já saem pela regra do `startswith(".")`.
+_PASTAS_IGNORADAS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    "target",  # Rust, Maven
+    "vendor",  # Go, PHP, Ruby
+    "Pods",  # iOS
+    "obj",  # .NET
+    "coverage",
+}
 
 
 @dataclass
