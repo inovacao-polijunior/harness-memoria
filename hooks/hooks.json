@@ -1,5 +1,5 @@
 {
-  "$comment": "Todo hook aqui é inerte num projeto sem `.claude/harness.json`: o gate está em config.carregar(), não neste arquivo. É o que permite habilitar o plugin no nível do usuário sem que ele crie `docs/diario/` em todo repositório que você abrir.",
+  "$comment": "Todo hook aqui é inerte num projeto sem `.claude/harness.json`: o gate está em config.carregar(), não neste arquivo. É o que permite habilitar o plugin no nível do usuário sem que ele crie `docs/diario/` em todo repositório que você abrir. Forma shell de propósito (ADR-0015): o hook procura o interpretador em `py` (Windows, antes do atalho falso da Microsoft Store), `python3` (macOS e Linux, onde `python` costuma não existir) e `python`. Sem nenhum, o SessionStart avisa num projeto com harness e os outros saem 0.",
   "hooks": {
     "SessionStart": [
       {
@@ -7,10 +7,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/session_start.py"],
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/session_start.py\"; done; [ -f \"$CLAUDE_PROJECT_DIR/.claude/harness.json\" ] && echo \"harness-memoria: nenhum Python 3 no PATH (procurei py, python3 e python). A memória do projeto e as guardas deste repositório estão desligadas até um Python 3.9+ ser instalado. Avise a pessoa.\"; exit 0",
             "timeout": 20,
-            "statusMessage": "Reinjetando memória do projeto (diário + ADRs)"
+            "statusMessage": "Reinjetando memória do projeto (diário + ADRs)",
+            "shell": "bash"
           }
         ]
       }
@@ -21,10 +21,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/session_start.py"],
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/session_start.py\"; done; exit 0",
             "timeout": 15,
-            "statusMessage": "Injetando invioláveis e becos no subagente"
+            "statusMessage": "Injetando invioláveis e becos no subagente",
+            "shell": "bash"
           }
         ]
       }
@@ -35,10 +35,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/avisar_becos.py"],
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/avisar_becos.py\"; done; exit 0",
             "timeout": 5,
-            "statusMessage": "Procurando becos do pedido"
+            "statusMessage": "Procurando becos do pedido",
+            "shell": "bash"
           }
         ]
       }
@@ -49,9 +49,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/pre_compact.py"],
-            "timeout": 10
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/pre_compact.py\"; done; exit 0",
+            "timeout": 10,
+            "shell": "bash"
           }
         ]
       }
@@ -62,10 +62,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/session_end.py"],
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/session_end.py\"; done; exit 0",
             "timeout": 160,
-            "statusMessage": "Registrando a sessão no diário de engenharia"
+            "statusMessage": "Registrando a sessão no diário de engenharia",
+            "shell": "bash"
           }
         ]
       }
@@ -76,9 +76,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/guardar.py"],
-            "timeout": 10
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/guardar.py\"; done; exit 0",
+            "timeout": 10,
+            "shell": "bash"
           }
         ]
       }
@@ -89,10 +89,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/verificar.py"],
+            "command": "for p in py python3 python; do command -v \"$p\" >/dev/null 2>&1 && exec \"$p\" \"${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/verificar.py\"; done; exit 0",
             "timeout": 180,
-            "statusMessage": "Formatando o turno e rodando os sensores do projeto"
+            "statusMessage": "Formatando o turno e rodando os sensores do projeto",
+            "shell": "bash"
           }
         ]
       }

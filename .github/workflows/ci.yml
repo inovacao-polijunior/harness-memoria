@@ -58,12 +58,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.12 é o que os runners rodam por padrão; 3.10 é o piso declarado em
+        # 3.12 é o que os runners rodam por padrão; 3.9 é o piso declarado em
         # `requires-python` no `pyproject.toml` — sem testá-lo, o piso era chute (achado 8
         # do crítico de completude). Testa o piso EXATO, não uma versão abaixo dele: uma
         # versão fora do que o projeto promete suportar não removeria o chute, criaria um
         # novo — se a versão mínima mudar de novo, este valor tem de acompanhar.
-        python-version: ["3.10", "3.12"]
+        python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -139,7 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, sys
+          import json, re, sys
           from pathlib import Path
 
           falhas = []
@@ -163,11 +163,9 @@ jobs:
           for evento, entradas in hk["hooks"].items():
               for entrada in entradas:
                   for h in entrada["hooks"]:
-                      for arg in h.get("args", []):
-                          if "${CLAUDE_PLUGIN_ROOT}" not in arg:
-                              continue
+                      # Forma shell (ADR-0015): o script vem entre aspas no `command`.
+                      for rel in re.findall(r'"\$\{CLAUDE_PLUGIN_ROOT\}/([^"]+\.py)"', h["command"]):
                           alvos += 1
-                          rel = arg.replace("${CLAUDE_PLUGIN_ROOT}/", "")
                           if not Path(rel).exists():
                               falhas.append(f"hooks.json ({evento}) aponta para `{rel}`, que não existe")
           # 7: SubagentStart (reusa session_start.py, bloco reduzido) e PreCompact entraram na

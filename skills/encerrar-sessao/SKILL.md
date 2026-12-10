@@ -102,11 +102,10 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
 6. **Feche com a auditoria:**
 
    ```bash
-   python -m harness_memoria.auditar
+   uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
    ```
 
-   Num projeto que instalou o harness com `uv`, o módulo não fica visível para o `python`
-   do PATH: use `uv run python -m harness_memoria.auditar`.
+   (Qualquer stack; os outros caminhos estão na skill `auditar-docs`.)
 
 7. Se algum ADR mudou de status nesta sessão, confirme que o índice reflete isso.
 

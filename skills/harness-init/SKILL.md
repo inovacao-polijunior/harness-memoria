@@ -69,6 +69,19 @@ campos que ele já reduz a "costuma diferir do default" (`projeto`, `reafirmacao
 `formatadores`), em vez de reescrever um JSON à mão aqui: dois exemplares de config mínima
 divergem na primeira mudança de default sem nada acusar.
 
+O `formatadores` do exemplar é o de um projeto Python. Troque pelo da stack que a Fase 0
+achou, ou apague o campo se o projeto não tem formatador (sem ele, nada é formatado e nada
+quebra). O comando é argv, sem shell; se o binário não estiver no PATH, o hook só pula:
+
+| Stack          | `extensoes`                  | `comando`                                  |
+| -------------- | ---------------------------- | ------------------------------------------ |
+| Python         | `[".py"]`                    | `["ruff", "format", "{arquivo}"]`          |
+| JS/TS          | `[".ts", ".tsx", ".js", ".jsx"]` | `["npx", "prettier", "--write", "{arquivo}"]` |
+| Go             | `[".go"]`                    | `["gofmt", "-w", "{arquivo}"]`             |
+| Dart/Flutter   | `[".dart"]`                  | `["dart", "format", "{arquivo}"]`          |
+| Rust           | `[".rs"]`                    | `["rustfmt", "{arquivo}"]`                 |
+| Só documentação | —                           | apague o campo                             |
+
 Campos que costumam precisar de valor explícito na migração de projeto existente:
 
 | Campo                          | Quando                                                         |
@@ -140,54 +153,53 @@ vê a seção sem tabela e reprova.
 ## Fase 5 — Ligar o CI
 
 Se o projeto tem CI, adicione o passo da auditoria **primeiro** no workflow: é barato, e se a
-documentação dessincronizou não faz sentido gastar minuto de build.
+documentação dessincronizou não faz sentido gastar minuto de build. O passo não depende da
+stack do projeto (Go, Java, Flutter, Node, só documentação): o `uvx` baixa o auditor sozinho.
 
 ```yaml
+- uses: astral-sh/setup-uv@v9.0.0
 - name: Auditar documentação e fronteiras
-  run: uv run python -m harness_memoria.auditar
+  run: uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
 ```
 
-Precisa da dependência:
-
-```bash
-uv add --dev "harness-memoria @ git+https://github.com/cassoli-filipe/harness-memoria"
-```
-
-`git+https`, não `git+ssh`: um runner de CI recém-configurado não tem chave, e a receita com
-`ssh://` falha com `Permission denied (publickey)` no primeiro `uv sync` — exatamente no
-passo que esta fase acabou de mandar criar. `git+ssh` só faz sentido se o repositório do
-harness virar privado. E é `uv run python -m harness_memoria.auditar`, não `python` nu: `uv
-add --dev` instala dentro do `.venv` do projeto, que o `python` do PATH não enxerga —
-`uv run` (ou `uv run harness-auditar`, o mesmo script que o `pyproject.toml` expõe) resolve
-o interpretador certo sozinho.
+`git+https`, não `git+ssh`: o repositório do harness é público e um runner recém-configurado
+não tem chave. Se o projeto é Python e quer fixar a versão do auditor no próprio lock, a
+alternativa é `uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria"`
+e, no passo do CI, `uv run harness-auditar` (`uv run`, não `python` nu: o pacote fica no
+`.venv` do projeto, que o `python` do PATH não enxerga).
 
 Se o projeto **não** tem CI, diga isso ao usuário explicitamente: a auditoria vai rodar só na
 máquina dele, e cheque que não reprova nada é cheque que se aprende a ignorar.
 
 ## Fase 6 — Verificar de verdade
 
-Primeiro, o pré-requisito que os hooks presumem e nada verificava até esta versão da skill —
-todos os registros de `hooks.json` usam `"command": "python"`, nunca
-`python3`, e em macOS ≥ 12.3 ou Debian/Ubuntu sem `python-is-python3` esse nome simplesmente
-não existe:
+Primeiro, o pré-requisito dos hooks: um Python 3.9+ com um destes nomes, que os hooks procuram
+nesta ordem (ADR-0015). No macOS, o `/usr/bin/python3` das Command Line Tools basta.
 
 ```bash
-command -v python || echo "FALHA: 'python' não resolve no PATH — os hooks do harness ficarão inertes em silêncio. Instale python-is-python3 (Debian/Ubuntu) ou crie o alias (macOS)."
+for p in py python3 python; do command -v "$p" >/dev/null 2>&1 && { echo "hooks vão usar: $p"; "$p" --version; break; }; done || true
 ```
 
-Depois, a auditoria (via `uv`, pelo mesmo motivo da Fase 5 — o projeto instalou o pacote no
-`.venv`, não no `python` do PATH):
+Se não aparecer nenhum, diga ao usuário que instale um Python 3.9+ (no Windows, pelo
+instalador de python.org, que traz o `py`): sem ele, os hooks ficam desligados e o
+`SessionStart` avisa a cada sessão.
+
+Depois, a auditoria:
 
 ```bash
-uv run python -m harness_memoria.auditar
+uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
 ```
 
-E os seis autotestes, apontados para este projeto (rodados com o `python` do PATH direto,
-sem `uv run`: é assim que a plataforma de verdade invoca cada hook, fora do venv):
+(Sem `uv`: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m harness_memoria.auditar`, com o
+nome de Python que o passo anterior achou.)
+
+E os autotestes, apontados para este projeto e rodados com o mesmo Python que os hooks vão
+usar, fora de qualquer venv, como a plataforma invoca cada hook:
 
 ```bash
-for h in session_start session_end reafirmar guardar formatar pre_compact; do
-  python "${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/$h.py" --autoteste --projeto .
+for p in py python3 python; do command -v "$p" >/dev/null 2>&1 && PY="$p" && break; done
+for h in session_start session_end guardar pre_compact verificar avisar_becos reafirmar; do
+  "$PY" "${CLAUDE_PLUGIN_ROOT}/src/harness_memoria/hooks/$h.py" --autoteste --projeto .
 done
 ```
 

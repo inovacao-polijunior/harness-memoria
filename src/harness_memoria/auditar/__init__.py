@@ -44,6 +44,7 @@ from ..config import (
     CHAVES_OBRIGATORIAS_DE_SENSOR,
     Config,
     _mascara_de_cerca,
+    _par_com_mascara,
     caminho_config,
     invioaveis,
 )
@@ -137,7 +138,7 @@ def _fora_de_cerca(texto: str) -> str:
     """
     linhas = texto.splitlines()
     cercado = _mascara_de_cerca(linhas)
-    return "\n".join(x for x, dentro in zip(linhas, cercado, strict=True) if not dentro)
+    return "\n".join(x for x, dentro in _par_com_mascara(linhas, cercado) if not dentro)
 
 
 _COMENTARIO_HTML = re.compile(r"(?s)<!--.*?-->")

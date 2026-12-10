@@ -143,21 +143,21 @@ Fora de `src/`: `hooks/hooks.json` (registro dos hooks no plugin — `session_st
 (3 jobs) e `tests/` (364 casos em 2026-09-08).
 
 **Zero dependências em runtime, e isso é requisito, não economia.** Os hooks rodam com o
-`python` do `PATH`, fora do venv do projeto consumidor. Qualquer import de terceiro
-transformaria "instalar o plugin" em "gerenciar um ambiente por projeto". O job
-`autotestes` do CI existe precisamente para pegar uma violação disso: roda `python` puro,
-sem venv — e por isso ninguém no repositório tinha notado, até um crítico externo medir,
-que nada aqui declara o pré-requisito mais básico desse desenho: **o nome `python` precisa
-resolver no PATH**. `grep -rn python3` no repositório inteiro dá zero — os cinco (agora
-seis) registros usam `"command": "python"`, nunca `python3` (no Windows não há como usar a
-outra grafia; o instalador oficial não cria `python3.exe`). Em macOS ≥ 12.3 e em
-Debian/Ubuntu sem o pacote `python-is-python3`, esse nome não existe: o hook não roda, e o
-resultado é **indistinguível do gate normal** — saída vazia, `.env` não bloqueado, nada
-avisa. O job `autotestes` não pode pegar essa classe de regressão porque
-`actions/setup-python` fabrica o nome `python` no PATH do runner; a ausência só existe fora
-do CI. Ver o README, seção "O gate", para o pré-requisito por escrito onde o instalador lê.
-`requires-python = ">=3.10"` no `pyproject.toml` (não `>=3.11`, que nunca correspondeu a
-nada medido no código — ver `pyproject.toml` para a medição ao lado da linha).
+Python da máquina, fora do venv do projeto consumidor. Qualquer import de terceiro
+transformaria "instalar o plugin" em "gerenciar um ambiente por projeto". O job `autotestes`
+do CI existe precisamente para pegar uma violação disso: roda o Python puro, sem venv.
+
+**Qual Python (ADR-0015, 2026-12).** Até a versão anterior, todo registro do `hooks.json`
+chamava o nome `python`, que não existe em macOS ≥ 12.3 nem em Debian/Ubuntu sem
+`python-is-python3`, e a falha era indistinguível do gate normal: `.env` não bloqueado, nada
+avisava. Com o plugin passando a ser obrigatório em todos os analistas do NI (Mac e Windows
+pessoais), isso deixou de ser aceitável. Agora cada hook roda pela forma shell e procura `py`,
+`python3` e `python`, nessa ordem — `py` primeiro porque, no Windows, `python3` costuma ser o
+atalho da Microsoft Store, que existe no PATH e não roda nada. Sem nenhum dos três, o
+`SessionStart` de um projeto com harness avisa na sessão. O shell custa cerca de 2 ms por
+chamada (medido: 29 ms contra 27 ms do exec direto, no `guardar`). `requires-python =
+">=3.9"`: a suíte inteira passa no `/usr/bin/python3` (3.9.6) que vem com as Command Line
+Tools do macOS, então o Mac de qualquer analista roda o harness sem instalar nada.
 
 ---
 
@@ -613,11 +613,12 @@ pior forma, porque a parte errada fica cercada de partes certas.
 ## 9. Distribuição: dois canais, um código
 
 **Plugin** (marketplace `harness-casso`, plugin `harness-memoria`) entrega hooks e skills
-para a sessão. **Pacote Python** (`git+https://…` — o repositório é público; `git+ssh` só
-faz sentido se ele virar privado) entrega o motor de auditoria para o CI. A receita de
-instalação precisa de `uv run` na frente do `python -m harness_memoria.auditar`: `uv add
---dev` põe o pacote dentro do `.venv` do consumidor, e o `python` do PATH não o enxerga —
-reproduzido, `ModuleNotFoundError` sem `uv run`, funciona com ele.
+para a sessão. **Pacote Python** (`git+https://…` — o repositório é público) entrega o motor
+de auditoria para o CI. Desde 2026-12 a receita padrão é `uvx --from "git+https://…"
+harness-auditar`, que serve a projeto de qualquer stack sem pôr nada no projeto. Projeto
+Python que prefere fixar o auditor no próprio lock usa `uv add --dev` e `uv run
+harness-auditar` — `uv run` porque o pacote fica no `.venv` do consumidor, que o `python` do
+PATH não enxerga (reproduzido: `ModuleNotFoundError` sem ele).
 
 A razão de serem dois: `${CLAUDE_PLUGIN_ROOT}` é efêmero e muda a cada atualização do plugin,
 então o CI não pode depender dele. É o mesmo código consumido de duas formas — não são duas
@@ -746,7 +747,9 @@ supõe cerca fora de item de lista; uma cerca INDENTADA dentro de um item de lis
 conteúdo corretamente ignorado, mas não fecha o item — não observado em corpus real, e sem
 teste porque não há corpus que o produza ainda.
 
-**5.1 Pré-requisitos de plataforma nunca escritos, dois deles.** `"command": "python"` em
+**5.1 Pré-requisitos de plataforma nunca escritos, dois deles** (os dois resolvidos em
+2026-12 pelo ADR-0015: o hook procura o interpretador e avisa quando falta, e a auditoria
+roda por `uvx` em qualquer stack). `"command": "python"` em
 todo `hooks.json` presume um nome que não existe em macOS ≥ 12.3 nem em Debian/Ubuntu sem
 `python-is-python3` — e o resultado é indistinguível do gate fechado (§6.1). `uv add --dev`
 seguido de `python -m harness_memoria.auditar` (sem `uv run`) presume um interpretador que

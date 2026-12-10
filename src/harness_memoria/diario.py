@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .config import ConfigDiario, _mascara_de_cerca
+from .config import ConfigDiario, _mascara_de_cerca, _par_com_mascara
 from .shell import alvos_de_escrita
 
 #: A seção de maior retorno do diário: é o que impede o próximo agente de repetir um beco
@@ -306,7 +306,7 @@ def planejar_rotacao(raiz: Path, cfg: ConfigDiario, hoje: datetime) -> PlanoDeRo
     if claude.exists():
         linhas = claude.read_text(encoding="utf-8").splitlines()
         padrao = _ponteiro_de_mes(prefixo)
-        for linha, cercada in zip(linhas, _mascara_de_cerca(linhas), strict=True):
+        for linha, cercada in _par_com_mascara(linhas, _mascara_de_cerca(linhas)):
             if cercada:
                 continue
             for m in padrao.finditer(linha):
@@ -419,7 +419,7 @@ def _trocar_ponteiros(claude: Path, prefixo: str, mes: str) -> list[str]:
 
     saida = [
         linha if cercada else padrao.sub(trocar, linha)
-        for linha, cercada in zip(linhas, mascara, strict=True)
+        for linha, cercada in _par_com_mascara(linhas, mascara)
     ]
     with claude.open("w", encoding="utf-8", newline="") as f:
         f.write("".join(saida))
