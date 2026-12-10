@@ -81,7 +81,9 @@ def test_so_python3_no_path_a_guarda_roda_e_nega_env(tmp_path: Path, projeto_com
         "tool_input": {"file_path": str(projeto_com_harness / ".env"), "content": "X=1\n"},
         "cwd": str(projeto_com_harness),
     }
-    r = _rodar(_comando("PreToolUse"), _bin_com(tmp_path, ["python3"]), projeto_com_harness, entrada)
+    r = _rodar(
+        _comando("PreToolUse"), _bin_com(tmp_path, ["python3"]), projeto_com_harness, entrada
+    )
     assert r.returncode == 0, r.stderr
     saida = json.loads(r.stdout)
     assert saida["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -92,7 +94,11 @@ def test_sem_python_o_session_start_avisa_no_projeto_com_harness(
 ):
     vazio = tmp_path / "vazio"
     vazio.mkdir()
-    entrada = {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(projeto_com_harness)}
+    entrada = {
+        "hook_event_name": "SessionStart",
+        "source": "startup",
+        "cwd": str(projeto_com_harness),
+    }
     r = _rodar(_comando("SessionStart"), vazio, projeto_com_harness, entrada)
     assert r.returncode == 0, r.stderr
     assert "nenhum Python 3 no PATH" in r.stdout

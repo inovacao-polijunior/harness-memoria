@@ -66,10 +66,14 @@ jobs:
         python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-      # O `python` puro, sem venv nem dependência: é assim que o Claude Code roda os hooks.
+      # O `actions/setup-python` não tem o 3.9 para a imagem atual do Ubuntu; o `uv` baixa um
+      # Python standalone de qualquer versão. O venv vazio só põe `python` e `python3` no PATH.
+      - uses: astral-sh/setup-uv@v9.0.0
+      - name: Python ${{ matrix.python-version }} no PATH
+        run: |
+          uv venv -p "${{ matrix.python-version }}" "$RUNNER_TEMP/py"
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      # O `python` puro, sem dependência instalada: é assim que o Claude Code roda os hooks.
       # Se algum import de terceiro entrar no pacote por engano, este job é quem pega.
       - name: Montar um projeto consumidor a partir do template
         # O mesmo montador dos scaffolds das evals (`evals/_comum/consumidor.sh`): dois
