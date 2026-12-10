@@ -105,7 +105,7 @@ se aparecer analista com Windows sem Git Bash.
   (`requires-python`, `target-version`); `.github/workflows/ci.yml` (matriz do `autotestes`,
   leitura dos alvos no job de manifestos); `README.md`, `FUNDAMENTOS.md`, skills `harness-init`,
   `auditar-docs`, `novo-adr`, `encerrar-sessao`, `template/docs/diario/README.md`.
-- **Padrões a seguir:** o `$comment` do `hooks.json` explica a forma shell.
+- **Padrões a seguir:** o `hooks/README.md` explica a forma shell (o `hooks.json` não aceita `$comment`).
 - **Testes obrigatórios:** `tests/test_lancador.py` (só `python3` no PATH: a guarda nega `.env`;
   sem Python: aviso no `SessionStart` só em projeto com harness, os outros hooks calados);
   `tests/test_eventos_novos.py` lendo o script do `command`; suíte inteira no 3.9 e no 3.12.
