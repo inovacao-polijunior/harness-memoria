@@ -121,6 +121,8 @@ Copie de `${CLAUDE_PLUGIN_ROOT}/template/` o que faltar, **sem sobrescrever**:
 - `docs/diario/README.md` — as regras do diário
 - `docs/diario/AAAA-MM.md` — renomeie para o mês corrente (`AAAA-MM.md` do template já é a
   saída exata de `diario._cabecalho_mes()`; não escreva o cabeçalho à mão)
+- `docs/go-live.md` — o checklist de go-live (copie em projeto que vai a cliente; em
+  ferramenta interna, pule e diga que pulou)
 
 Se o projeto já tem ADRs sem índice, **gere o índice a partir dos arquivos** — não peça ao
 usuário para escrever 22 linhas de tabela à mão.
