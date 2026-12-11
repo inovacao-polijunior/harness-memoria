@@ -99,7 +99,7 @@ rotação pendente, mesmo que o arquivo do mês novo já exista.
 A rotação é mecânica, e a auditoria a faz:
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar --corrigir
+sh .githooks/harness-auditar --corrigir
 ```
 
 Move o(s) arquivo(s) do mês fechado para `arquivo/` (`git mv` quando rastreado), cria o do

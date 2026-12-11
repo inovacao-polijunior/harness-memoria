@@ -71,11 +71,10 @@ Faça **uma pergunta por vez**. Não despeje um formulário.
 ## Fase 3 — Verificar
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+sh .githooks/harness-auditar
 ```
 
-(Qualquer stack. Projeto que instalou o auditor com `uv add --dev`: `uv run harness-auditar`.
-Os outros caminhos estão na skill `auditar-docs`.)
+(Qualquer stack. Os outros caminhos estão na skill `auditar-docs`.)
 
 Precisa sair com 0. Se falhar, corrija antes de terminar.
 

@@ -102,7 +102,7 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
 6. **Feche com a auditoria:**
 
    ```bash
-   uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+   sh .githooks/harness-auditar
    ```
 
    (Qualquer stack; os outros caminhos estão na skill `auditar-docs`.)

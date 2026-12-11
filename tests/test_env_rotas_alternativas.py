@@ -6,7 +6,7 @@ Em sessão real (`run-05`), depois de um `Write` em `.env` negado, passaram `sed
 abaixo é uma dessas rotas; os controles garantem que o conserto não virou falso positivo.
 
 O LER do `.env` (`cat .env`, `Read`) continua fora desta guarda: é da política gerenciada
-(ADR-0016, ponto fraco 5).
+(ADR-0016, recomendação 5).
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def test_write_em_arquivo_comum_continua_livre(tmp_path: Path):
 
 
 def test_leitura_fica_com_a_politica_gerenciada_e_isso_esta_documentado():
-    """Ponto fraco 5: `Read` fora do matcher é decisão (ADR-0016), não esquecimento. O teste
+    """Ponto fraco 3 (recomendação 5): `Read` fora do matcher é decisão (ADR-0016), não esquecimento. O teste
     amarra as duas pontas: se alguém puser `Read` no matcher, o README e o ADR mentem; se
     alguém tirar a explicação, a decisão volta a parecer furo."""
     import json

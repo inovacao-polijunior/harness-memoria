@@ -46,11 +46,17 @@ claude plugin install harness-memoria@harness-casso --scope user
 
 **Auditoria** — o motor que o CI roda. Funciona em projeto de qualquer stack (Go, Java,
 Flutter, só documentação), sem instalar nada no projeto; só precisa do `uv` na máquina ou no
-runner (`astral-sh/setup-uv` no GitHub Actions):
+runner (`astral-sh/setup-uv` no GitHub Actions). A versão fica **fixada num commit**
+(ADR-0018): `/harness-init` instala no projeto `.githooks/harness-auditar` com o SHA, o
+workflow `.github/workflows/harness.yml` e um `.githooks/pre-commit` opcional, todos
+chamando o mesmo arquivo:
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria@<sha>" harness-auditar
 ```
+
+Sem o `@<sha>`, cada execução pegaria o HEAD do GitHub: o CI de um projeto mudaria de régua
+sem commit nenhum dele.
 
 Sem `uv`, na máquina de quem já tem o plugin (os hooks já exigem um Python 3.9+), o mesmo
 código roda direto do plugin: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m
@@ -61,7 +67,7 @@ Projeto Python que queira fixar a versão do auditor no próprio lock pode, em v
 instalá-lo como dependência de desenvolvimento:
 
 ```bash
-uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria"
+uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria@<sha>"
 uv run harness-auditar
 ```
 
@@ -79,7 +85,7 @@ o CI não pode depender dele. É o mesmo código, consumido de duas formas — n
 implementações.
 
 **`--corrigir` faz a parte mecânica antes de auditar.** Hoje isso é a rotação mensal do
-diário: `uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar --corrigir` move o mês fechado para
+diário: `sh .githooks/harness-auditar --corrigir` move o mês fechado para
 `docs/diario/arquivo/` (`git mv` quando rastreado), cria o mês novo com o cabeçalho, troca o
 ponteiro do CLAUDE.md e imprime cada ação sob `Correções mecânicas:`. Não faz `git add`
 nem commit, e o CI não deve rodá-lo — o CI é a rede para quem esqueceu. Opção desconhecida agora

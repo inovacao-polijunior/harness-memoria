@@ -152,26 +152,51 @@ porque é carregado em toda sessão, e um mapa fino passa disso fácil. Ponha a 
 Num projeto cujo CI usa o pacote do harness, atualize o pacote junto: o anterior ao ADR-0010
 vê a seção sem tabela e reprova.
 
-## Fase 5 — Ligar o CI
+## Fase 5 — Instalar a rede de commit
 
-Se o projeto tem CI, adicione o passo da auditoria **primeiro** no workflow: é barato, e se a
-documentação dessincronizou não faz sentido gastar minuto de build. O passo não depende da
-stack do projeto (Go, Java, Flutter, Node, só documentação): o `uvx` baixa o auditor sozinho.
+Sem ela a auditoria é opcional na prática: nada impede um commit que apaga um beco, reescreve
+um ADR aceito ou remove o `.claude/harness.json` (ADR-0018 do harness). São três arquivos do
+`${CLAUDE_PLUGIN_ROOT}/template/`, copiados **sem sobrescrever** o que já existir:
 
-```yaml
-- uses: astral-sh/setup-uv@v9.0.0
-- name: Auditar documentação e fronteiras
-  run: uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+- `.githooks/harness-auditar` — a auditoria por `uvx`, **fixada num commit** do harness. É o
+  único lugar do projeto onde a versão do auditor mora; o workflow, o pre-commit e as skills
+  chamam este arquivo.
+- `.github/workflows/harness.yml` — o job de CI (`setup-uv` + `sh .githooks/harness-auditar`,
+  com `fetch-depth: 0`, que os cheques de histórico precisam). Roda em projeto de qualquer
+  stack; se o projeto já tem um workflow, pode virar um passo dele, **primeiro** no job.
+- `.githooks/pre-commit` — opcional: bloqueia arquivo de segredo no índice e roda a auditoria
+  antes do commit, mesmo quando o plugin não carregou na sessão.
+
+```bash
+mkdir -p .githooks .github/workflows
+for f in .githooks/harness-auditar .githooks/pre-commit .github/workflows/harness.yml; do
+  [ -e "$f" ] || cp "${CLAUDE_PLUGIN_ROOT}/template/$f" "$f"
+done
+REF=$(git -C "${CLAUDE_PLUGIN_ROOT}" rev-parse HEAD 2>/dev/null \
+  || git ls-remote https://github.com/inovacao-polijunior/harness-memoria refs/heads/main | cut -f1)
+echo "fixando o auditor em $REF"
+sed -i.bak "s/__HARNESS_REF__/$REF/" .githooks/harness-auditar && rm .githooks/harness-auditar.bak
+chmod +x .githooks/harness-auditar .githooks/pre-commit
 ```
 
-`git+https`, não `git+ssh`: o repositório do harness é público e um runner recém-configurado
-não tem chave. Se o projeto é Python e quer fixar a versão do auditor no próprio lock, a
-alternativa é `uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria"`
-e, no passo do CI, `uv run harness-auditar` (`uv run`, não `python` nu: o pacote fica no
-`.venv` do projeto, que o `python` do PATH não enxerga).
+Confira que `REF` saiu com 40 caracteres hexadecimais; se saiu vazio, não há rede nem plugin
+em git: pergunte ao usuário qual commit fixar, em vez de deixar `__HARNESS_REF__` no arquivo.
 
-Se o projeto **não** tem CI, diga isso ao usuário explicitamente: a auditoria vai rodar só na
-máquina dele, e cheque que não reprova nada é cheque que se aprende a ignorar.
+**Pergunte** antes de ligar o pre-commit — ele muda o fluxo de commit de todo mundo do
+projeto, e quem usa outro gerenciador de hooks (husky, lefthook) precisa encaixá-lo lá:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Se o projeto **não** usa GitHub Actions, diga ao usuário explicitamente que o
+`harness.yml` não vai rodar e que a rede fica só no pre-commit — cheque que não reprova nada
+é cheque que se aprende a ignorar.
+
+Projeto Python que prefere o auditor no próprio lock: `uv add --dev "harness-memoria @
+git+https://github.com/inovacao-polijunior/harness-memoria@<sha>"` e `uv run harness-auditar`
+no lugar de `sh .githooks/harness-auditar` (`uv run`, não `python` nu: o pacote fica no
+`.venv` do projeto).
 
 ## Fase 6 — Verificar de verdade
 
@@ -186,14 +211,14 @@ Se não aparecer nenhum, diga ao usuário que instale um Python 3.9+ (no Windows
 instalador de python.org, que traz o `py`): sem ele, os hooks ficam desligados e o
 `SessionStart` avisa a cada sessão.
 
-Depois, a auditoria:
+Depois, a auditoria, na versão fixada pela Fase 5:
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+sh .githooks/harness-auditar
 ```
 
 (Sem `uv`: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m harness_memoria.auditar`, com o
-nome de Python que o passo anterior achou.)
+nome de Python que o passo anterior achou — é o auditor da mesma versão dos hooks.)
 
 E os autotestes, apontados para este projeto e rodados com o mesmo Python que os hooks vão
 usar, fora de qualquer venv, como a plataforma invoca cada hook:

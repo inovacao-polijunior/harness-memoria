@@ -7,12 +7,15 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 # Auditar a documentação
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+sh .githooks/harness-auditar
 ```
 
-(Vale para projeto de qualquer stack. Se o projeto instalou o auditor com `uv add --dev`, use
-`uv run harness-auditar`. Sem `uv` na máquina: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3
--m harness_memoria.auditar`, com `py` no lugar de `python3` no Windows.)
+É a versão do auditor fixada no projeto (ADR-0018), e vale para qualquer stack.
+(Projeto instalado antes do ADR-0018, sem `.githooks/harness-auditar`: o auditor da mesma
+versão dos hooks roda direto do plugin, `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m
+harness_memoria.auditar` (`py` no lugar de `python3` no Windows) — e rode `/harness-init` para
+instalar a rede de commit. Projeto que instalou o auditor com `uv add --dev`: `uv run
+harness-auditar`.)
 
 Saída 0 = aprovado. Aviso não reprova o build; **falha reprova**. Corrija as falhas, não as
 silencie.
@@ -106,7 +109,7 @@ cheque não olha.
 
 **`rotação pendente`** / **`CLAUDE.md não aponta para o diário do mês corrente`** — virou o
 mês. As duas aparecem juntas e a correção é mecânica: rode o mesmo comando da auditoria com
-`--corrigir` (`uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar --corrigir`). Ele move o mês fechado
+`--corrigir` (`sh .githooks/harness-auditar --corrigir`). Ele move o mês fechado
 para `arquivo/`, cria o mês novo com o cabeçalho e troca o ponteiro do CLAUDE.md, imprime
 cada ação sob **`Correções mecânicas:`** e audita em seguida. Confira que esse cabeçalho
 apareceu: se a saída for `opção desconhecida`, o pacote instalado no projeto é anterior ao

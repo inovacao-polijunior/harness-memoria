@@ -1,0 +1,10 @@
+#!/bin/sh
+# Auditoria do harness-memoria, FIXADA num commit (ADR-0018). Único lugar do projeto onde a
+# versão do auditor mora: o pre-commit, o workflow `harness.yml` e as skills chamam este
+# arquivo. Para atualizar, troque o SHA abaixo pelo de um commit mais novo do harness e
+# rode a auditoria.
+#
+#   sh .githooks/harness-auditar              # audita
+#   sh .githooks/harness-auditar --corrigir   # faz a rotação mensal e audita
+REF="__HARNESS_REF__"
+exec uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria@${REF}" harness-auditar "$@"
