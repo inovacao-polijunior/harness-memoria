@@ -318,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         print(corpo)
-        return 0
+        return _autoteste_mascaramento(raiz, cfg, agora)
 
     destino = diario.anexar_entrada(cfg.pasta_diario, cfg.diario, corpo, agora)
     # A marca é refeita DEPOIS do append, e este é o passo que faltava na primeira versão
@@ -335,6 +335,47 @@ def main(argv: list[str] | None = None) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+#: Credencial obviamente falsa do autoteste. Se ela aparecer na entrada montada, o piso
+#: gravaria segredo de linha de comando no diário versionado (avaliação de 2026-12-10).
+_SEGREDO_DE_TESTE = "sk-FAKE-TOKEN-DE-AUTOTESTE-999"
+
+
+def _autoteste_mascaramento(raiz: Path, cfg: Config, agora: datetime) -> int:
+    """Monta o piso de um transcript sintético com `curl -H 'Authorization: Bearer …'`.
+
+    Passa pelo MESMO caminho do hook (`fatos_do_transcript` → `entrada_deterministica`), e
+    não só pela função de máscara: o defeito medido era o caminho, não a regex.
+    """
+    import json
+    import tempfile
+
+    comando = f"curl -H 'Authorization: Bearer {_SEGREDO_DE_TESTE}' https://api.exemplo"
+    linha = {
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": comando}}
+            ],
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        transcript = Path(tmp) / "t.jsonl"
+        transcript.write_text(json.dumps(linha) + "\n", encoding="utf-8")
+        fatos = diario.fatos_do_transcript(str(transcript))
+    git = {"branch": "autoteste", "status": "", "diffstat": "", "ultimo_commit": ""}
+    corpo = diario.entrada_deterministica(raiz, cfg.pasta_adr, fatos, git, agora, None)
+    vazou = _SEGREDO_DE_TESTE in corpo or "FAKE-TOKEN" in corpo
+    citou = "Bearer ***" in corpo
+    ok = citou and not vazou
+    print(
+        f"{'ok   ' if ok else 'FALHA'} [mascaramento] `curl -H 'Authorization: Bearer …'` "
+        f"{'mascarado no piso' if ok else 'chegou ao piso com o segredo'}",
+        file=sys.stderr,
+    )
+    return 0 if ok else 1
 
 
 def _gasto_ms(inicio: float) -> float:

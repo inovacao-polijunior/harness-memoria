@@ -829,6 +829,57 @@ _NEGADO_POR_PERMISSAO = "Permission for this action was denied"
 _EXIT1_NAO_E_FALHA = frozenset({"grep", "egrep", "fgrep", "rg", "diff", "cmp", "test", "["})
 
 
+#: Argumentos com cara de segredo, mascarados ANTES de qualquer coisa do transcript virar
+#: texto do diário. A saída de comando nunca entrou no piso, mas a LINHA de comando entrava
+#: crua em "Comandos executados": medido na avaliação prática de 2026-12-10, um
+#: `curl -H 'Authorization: Bearer sk-…'` foi parar no `AAAA-MM.md`, que é versionado. A
+#: lista é das grafias que carregam credencial em linha de comando, não uma teoria de
+#: segredo: o que escapar dela é o que a regra "sem segredo no diário" do README cobre à mão.
+#: Cada padrão preserva o NOME (o grupo 1) e troca só o valor, para a linha continuar legível
+#: como fato ("chamou a API com token"), sem o token.
+MASCARA = "***"
+_SEGREDOS_EM_COMANDO = (
+    # `Authorization: Bearer x` e `Basic x`.
+    (re.compile(r"(?i)\b(bearer|basic)(\s+)[^\s'\"]+"), r"\1\2" + MASCARA),
+    # Prefixos de chave conhecidos: OpenAI/Anthropic (`sk-`), GitHub, GitLab, Slack, AWS.
+    (
+        re.compile(
+            r"\b(sk-|sk_live_|sk_test_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpsr]-|AKIA)"
+            r"[A-Za-z0-9_\-]{4,}"
+        ),
+        r"\1" + MASCARA,
+    ),
+    # `-u usuario:senha` / `--user usuario:senha` (curl, httpie).
+    (re.compile(r"(\s(?:-u|--user)\s+['\"]?[^\s:'\"]+):[^\s'\"]+"), r"\1:" + MASCARA),
+    # URL com credencial: `https://usuario:senha@host`.
+    (re.compile(r"(://[^\s/:@'\"]+):[^\s/@'\"]+@"), r"\1:" + MASCARA + "@"),
+    # `TOKEN=x`, `api_key: x`, `senha=x`, `--password=x`, `X-Api-Key: x`.
+    (
+        re.compile(
+            r"(?i)([\w-]*(?:token|key|secret|senha|password|passwd|pwd)[\w-]*\s*[=:]\s*['\"]?)"
+            r"[^\s'\"&;|]+"
+        ),
+        r"\1" + MASCARA,
+    ),
+    # `--password x`, `--token x` (valor como argumento seguinte).
+    (
+        re.compile(
+            r"(?i)(--?(?:password|passwd|token|secret|api-key|apikey|senha)\s+['\"]?)[^\s'\"&;|]+"
+        ),
+        r"\1" + MASCARA,
+    ),
+)
+
+
+def mascarar_segredos(texto: str) -> str:
+    """`texto` com os valores que parecem credencial trocados por `***`. Nunca lança."""
+    if not isinstance(texto, str) or not texto:
+        return texto
+    for padrao, troca in _SEGREDOS_EM_COMANDO:
+        texto = padrao.sub(troca, texto)
+    return texto
+
+
 def _classificar_falha(uso: dict, texto: str) -> dict | None:
     """`{tipo, alvo, detalhe}` de um resultado com erro, ou `None` quando é ruído.
 
@@ -839,7 +890,8 @@ def _classificar_falha(uso: dict, texto: str) -> dict | None:
     nome = uso.get("nome", "")
     entrada = uso.get("entrada") if isinstance(uso.get("entrada"), dict) else {}
     alvo = entrada.get("command") or entrada.get("file_path") or entrada.get("notebook_path")
-    alvo = alvo.strip().splitlines()[0][:160] if isinstance(alvo, str) and alvo.strip() else nome
+    alvo = alvo.strip().splitlines()[0] if isinstance(alvo, str) and alvo.strip() else nome
+    alvo = mascarar_segredos(alvo)[:160]
 
     if m := _NEGADO_POR_HOOK.match(texto):
         motivo = texto[m.end() :].split("\n")[0]
@@ -932,13 +984,14 @@ def fatos_do_transcript(caminho: str | None) -> dict:
                     elif nome in ("Bash", "PowerShell"):
                         cmd = entrada.get("command")
                         if isinstance(cmd, str) and cmd.strip():
-                            fatos["comandos"].append(cmd.strip().splitlines()[0][:200])
+                            linha1 = cmd.strip().splitlines()[0]
+                            fatos["comandos"].append(mascarar_segredos(linha1)[:200])
                             for alvo in alvos_de_escrita(cmd):
                                 if alvo not in fatos["arquivos_escritos_por_shell"]:
                                     fatos["arquivos_escritos_por_shell"].append(alvo)
 
                 papel = obj.get("role") or (obj.get("message") or {}).get("role") or obj.get("type")
-                texto = _texto_de(obj)
+                texto = mascarar_segredos(_texto_de(obj))
                 if texto:
                     textos.append(f"[{papel}] {texto}")
                 if papel == "user" and texto and not texto.startswith("["):
