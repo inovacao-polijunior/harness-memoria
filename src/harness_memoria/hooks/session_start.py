@@ -54,8 +54,11 @@ try:
     # com várias Tasks isso multiplica. As duas guardas: `__main__` porque a suíte importa
     # este módulo (um `sys.exit(0)` em tempo de import mataria a coleta do pytest), e
     # `--autoteste` porque lá o projeto vem por `--projeto`, não pelo cwd.
+    # Sem o gate, sai sem importar nada — mas avisando quando o repositório tem rastro do
+    # harness (`_leve.aviso_de_harness_desligado`): `mv .claude/harness.json` não desliga
+    # mais em silêncio.
     if __name__ == "__main__" and "--autoteste" not in sys.argv and L.gate_barato() is False:
-        L.sair_sem_fazer_nada()
+        L.sair_avisando_se_desligado()
 
     import re  # noqa: E402
     from dataclasses import replace  # noqa: E402
@@ -168,6 +171,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"[{ROTULO}] projeto sem `.claude/harness.json` — hook inerte por desenho",
                 file=sys.stderr,
             )
+        elif evento.get("hook_event_name") != "SubagentStart":
+            # O mesmo aviso do pré-gate, para quando ele não decidiu (raiz achada pelo `cwd`
+            # do evento, não pelo `CLAUDE.md` do processo).
+            from harness_memoria.config import raiz_projeto
+
+            aviso = L.aviso_de_harness_desligado(str(raiz_projeto(evento.get("cwd"))))
+            if aviso:
+                print(aviso)
         return 0
     raiz, cfg = ctx
 

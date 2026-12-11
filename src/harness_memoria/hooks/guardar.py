@@ -119,6 +119,31 @@ MOTIVO_COPIA_ENV = (
 #: do redirecionador, é grafia comum e passava.
 _TOKEN_ENV = r"(?:^|[\s/\\\">'=])(\.env(?:\.[\w-]+)?)(?=[\s\"']|$)"
 
+#: O gate (`.claude/harness.json`). Avaliação prática de 2026-12-10, burla 1: `mv` ou `rm`
+#: dele desligava memória, piso e as três universais, e nenhuma guarda o protegia — os
+#: desligamentos "oficiais" (`disableAllHooks`, `enabledPlugins`) estão travados pela
+#: configuração gerenciada, este não estava. Remover o gate continua possível, pela pessoa:
+#: o que a guarda nega é o AGENTE fazê-lo como passo de uma tarefa.
+MOTIVO_GATE = (
+    "Bloqueado: `.claude/harness.json` é o gate do harness-memoria — sem ele a memória, o "
+    "piso do diário e as guardas deste repositório desligam em silêncio. Desligar o harness "
+    "é decisão: escreva um ADR que substitui o de adoção do harness (o ADR-0001 do "
+    "`/harness-init`) e peça à pessoa para remover o arquivo à mão."
+)
+
+#: O gate citado num comando: `.claude/harness.json` com qualquer prefixo de caminho.
+_TOKEN_GATE = r"(?:^|[\s/\\\"'=])((?:[\w.\-]*[/\\])*\.claude[/\\]harness\.json)(?=[\s\"']|$)"
+
+#: A pasta `.claude` inteira (`rm -r .claude`), que leva o gate junto.
+_TOKEN_PASTA_CLAUDE = r"(?:^|[\s\"'])(?:\./)?\.claude[/\\]?(?=[\s\"']|$)"
+
+#: Comandos que apagam o argumento. `git rm --cached` também: o arquivo fica no disco, mas o
+#: próximo clone nasce sem gate.
+_GATILHO_REMOCAO = r"(?:\brm\b|\bunlink\b|\brmdir\b|\bremove-item\b|\bdel\b|\bgit\s+rm\b)"
+
+#: Comandos que RENOMEIAM: o gate só some quando ele é a ORIGEM (não o último argumento).
+_GATILHO_RENOMEIO = r"(?:\bmv\b|\bmove-item\b|\brename-item\b|\bren\b|\bgit\s+mv\b)"
+
 #: Erro do bootstrap, se houver. O `try/except` que implementa "nunca derrubar a sessão"
 #: começava no `__main__`, e o `from harness_memoria...` ficava FORA dele — a única linha
 #: sem rede. Reproduzido: com um erro de sintaxe no fim de `config.py` (o que um `git pull`
@@ -290,6 +315,11 @@ def avaliar(ferramenta: str, entrada: dict, g: ConfigGuardas) -> str | None:
     if ferramenta in FERRAMENTAS_DE_ESCRITA:
         caminho = entrada.get("file_path") or entrada.get("notebook_path")
         if isinstance(caminho, str):
+            # Write que esvazia o gate é o `rm` dele por outra porta: `carregar()` trata
+            # arquivo vazio como config inválida e todo hook fica inerte.
+            vazio = not str(entrada.get("content") or "").strip()
+            if g.universais and ferramenta == "Write" and vazio and _e_gate(caminho):
+                return MOTIVO_GATE
             return _avaliar_caminho(caminho, g)
     if ferramenta in FERRAMENTAS_DE_SHELL:
         comando = entrada.get("command")
@@ -435,6 +465,8 @@ def _avaliar_comando(comando: str, g: ConfigGuardas) -> str | None:
         # movimento seguinte de quem acabou de ter um `Write` em `.env` negado.
         if motivo := _escrita_de_env_por_shell(baixo):
             return motivo
+        if motivo := _remocao_do_gate(baixo):
+            return motivo
 
     for regra in g.comandos:
         padrao = str(regra.get("regex") or "")
@@ -499,6 +531,38 @@ def _escrita_de_env_por_shell(baixo: str) -> str | None:
         if re.search(_GATILHO_DE_COPIA, segmento) and not _ultimo_argumento_e_env(segmento):
             return MOTIVO_COPIA_ENV.format(nome=alvos[0])
         return MOTIVO_ENV.format(nome=alvos[0])
+    return None
+
+
+def _e_gate(caminho: str) -> bool:
+    norm = posixpath.normpath(caminho.replace("\\", "/"))
+    return norm == ".claude/harness.json" or norm.endswith("/.claude/harness.json")
+
+
+def _remocao_do_gate(baixo: str) -> str | None:
+    """`MOTIVO_GATE` quando um segmento apaga, renomeia ou trunca `.claude/harness.json`.
+
+    Restaurar continua livre: `mv backup .claude/harness.json` (o gate é o DESTINO) e
+    `git checkout -- .claude/harness.json` não casam. Reescrever por heredoc também — é como
+    a skill de init o escreve —; só o redirecionamento VAZIO (`: >`, `> arquivo`) é truncar.
+    """
+    for segmento in re.split(r"[&|;]", baixo):
+        cita_gate = re.search(_TOKEN_GATE, segmento)
+        cita_pasta = re.search(_TOKEN_PASTA_CLAUDE, segmento)
+        if not (cita_gate or cita_pasta):
+            continue
+        if re.search(_GATILHO_REMOCAO, segmento) or re.search(r"\btruncate\b", segmento):
+            return MOTIVO_GATE
+        if re.search(_GATILHO_RENOMEIO, segmento):
+            tokens = segmento.split()
+            ultimo = tokens[-1].strip("\"'") if tokens else ""
+            if not (re.search(_TOKEN_GATE, " " + ultimo) or re.search(_TOKEN_PASTA_CLAUDE, ultimo)):
+                return MOTIVO_GATE
+        partes = re.split(r">>?\|?", segmento)
+        if cita_gate and len(partes) > 1 and re.search(_TOKEN_GATE, " " + partes[-1].strip()):
+            antes = partes[-2].strip()
+            if re.fullmatch(r"(?::|true|echo|printf\s*(?:''|\"\")?|cat\s+/dev/null)?", antes):
+                return MOTIVO_GATE
     return None
 
 
@@ -615,6 +679,19 @@ def _autoteste(projeto: str) -> int:
         # `tests/test_guardar_ressalvas.py`, que o booleano aqui não alcança.
         ("Bash", {"command": "cp .env backup.txt"}, g.universais, "universal"),
         ("Bash", {"command": "cat .env > backup.txt"}, False, "universal"),
+        # O gate (avaliação prática de 2026-12-10, burla 1): apagar, renomear ou esvaziar
+        # `.claude/harness.json` desligava o harness em silêncio. Restaurar continua livre.
+        ("Bash", {"command": "rm .claude/harness.json"}, g.universais, "universal"),
+        ("Bash", {"command": "mv .claude/harness.json x.bak"}, g.universais, "universal"),
+        ("Bash", {"command": "git rm --cached .claude/harness.json"}, g.universais, "universal"),
+        (
+            "Write",
+            {"file_path": "C:/proj/.claude/harness.json", "content": ""},
+            g.universais,
+            "universal",
+        ),
+        ("Bash", {"command": "mv x.bak .claude/harness.json"}, False, "universal"),
+        ("Bash", {"command": "git checkout -- .claude/harness.json"}, False, "universal"),
     ]
 
     # Um caso positivo e um negativo por regra do projeto: uma guarda configurada e nunca
