@@ -710,7 +710,10 @@ def _narrar(
     prompt = _montar_prompt(raiz, cfg, fatos, git, agora)
 
     ambiente = dict(os.environ)
-    ambiente[C.VAR_GUARDA] = "1"  # impede que o filho dispare este mesmo hook
+    # Impede que o filho dispare este mesmo hook. O valor é um nonce com marca no temp, não
+    # "1": a variável exportada à mão não desliga mais nada (`_comum.narrando`).
+    nonce = C.abrir_narrador()
+    ambiente[C.VAR_GUARDA] = nonce
 
     # `--strict-mcp-config` faz o filho ignorar os servidores MCP do usuário e do projeto.
     # Medido pareado com o prompt real de 41.951 chars: 22,70 -> 19,63 s e 29,67 -> 17,51 s
@@ -740,6 +743,8 @@ def _narrar(
         return None, f"`claude -p` excedeu {timeout_s:.0f}s (o que sobrava do orçamento do hook)"
     except (OSError, subprocess.SubprocessError) as e:
         return None, f"falha ao executar `claude -p`: {e}"
+    finally:
+        C.fechar_narrador(nonce)
 
     if r.returncode != 0:
         detalhe = (r.stderr or "").strip().splitlines()

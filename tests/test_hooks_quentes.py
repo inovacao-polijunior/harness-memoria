@@ -910,12 +910,12 @@ def test_guardar_junta_adr_do_caminho_e_reafirmacao_num_unico_json(projeto: Path
     assert "Reafirmação automática" in texto
 
 
-def test_guardar_nao_reafirma_no_narrador(projeto: Path):
+def test_guardar_nao_reafirma_no_narrador(projeto: Path, narrador: str):
     escrever_config(projeto, {"reafirmacao": {"intervalo_escritas": 1}})
     r = _rodar(
         HOOKS / "guardar.py",
         _pre(projeto, "s-narr", file_path=str(projeto / "README.md")),
         projeto,
-        env_extra={"HARNESS_MEMORIA_NARRANDO": "1"},
+        env_extra={"HARNESS_MEMORIA_NARRANDO": narrador},
     )
     assert "Reafirmação" not in _contexto(r)

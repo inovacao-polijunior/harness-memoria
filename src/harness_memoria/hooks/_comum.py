@@ -87,9 +87,74 @@ def contexto(evento: dict, rotulo: str) -> tuple[Path, Config] | None:
     return raiz, cfg
 
 
+#: Validade de uma marca do narrador. O `claude -p` tem no máximo `TETO_NARRATIVA_S` (120 s)
+#: no `session_end`; dez minutos cobrem isso com folga e não deixam uma marca esquecida
+#: (processo morto antes do `finally`) valer para sempre.
+VALIDADE_DO_NARRADOR_S = 600
+
+_PREFIXO_NARRADOR = "narrador-"
+
+
+def _marca_do_narrador(valor: str) -> Path | None:
+    import tempfile  # só quando a variável existe: 18,2 ms de import
+
+    if not re.fullmatch(r"[0-9a-f]{32}", valor):
+        return None
+    return Path(tempfile.gettempdir()) / "harness-memoria" / f"{_PREFIXO_NARRADOR}{valor}"
+
+
 def narrando() -> bool:
-    """True dentro do `claude -p` que escreve o diário."""
-    return os.environ.get(VAR_GUARDA) == "1"
+    """True dentro do `claude -p` que escreve o diário — e SÓ nele.
+
+    Era `os.environ.get(VAR_GUARDA) == "1"`: qualquer um que exportasse a variável desligava,
+    em silêncio, o piso, a reafirmação, os sensores e o aviso de becos (avaliação prática de
+    2026-12-10, burla 9: a sessão 11 editou código e nenhuma entrada foi gravada). Agora o
+    valor tem de ser o nonce de uma marca que o `session_end` gravou no temp ao abrir o
+    narrador (`abrir_narrador`) e apaga ao fechar. Valor sem marca é ignorado, e o
+    `SessionStart` avisa (`aviso_de_narrando_invalido`).
+    """
+    valor = os.environ.get(VAR_GUARDA)
+    if not valor:
+        return False
+    marca = _marca_do_narrador(valor)
+    if marca is None:
+        return False
+    try:
+        idade = time.time() - marca.stat().st_mtime
+    except OSError:
+        return False
+    return idade < VALIDADE_DO_NARRADOR_S
+
+
+def abrir_narrador() -> str:
+    """Grava a marca de um narrador novo e devolve o nonce para `VAR_GUARDA`."""
+    import secrets
+
+    nonce = secrets.token_hex(16)
+    marca = _marca_do_narrador(nonce)
+    assert marca is not None
+    marca.parent.mkdir(parents=True, exist_ok=True)
+    marca.write_text(str(os.getpid()), encoding="utf-8")
+    return nonce
+
+
+def fechar_narrador(nonce: str) -> None:
+    marca = _marca_do_narrador(nonce)
+    if marca is not None:
+        with contextlib.suppress(OSError):
+            marca.unlink()
+
+
+def aviso_de_narrando_invalido() -> str:
+    """O aviso quando `VAR_GUARDA` está no ambiente sem ser de um narrador do harness."""
+    if not os.environ.get(VAR_GUARDA) or narrando():
+        return ""
+    return (
+        f"harness-memoria: `{VAR_GUARDA}` está no ambiente desta sessão, mas não é a marca de "
+        "um narrador do harness — foi ignorada. O piso do diário, a reafirmação, os sensores e "
+        "o aviso de becos continuam ligados. Se alguém a exportou para desligá-los, remova-a: "
+        "desligar o harness é decisão (ADR)."
+    )
 
 
 #: O agente que procura nos becos e ADRs que o bloco injetado não mostra (ADR-0012), pelo

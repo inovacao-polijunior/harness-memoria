@@ -203,6 +203,10 @@ def main(argv: list[str] | None = None) -> int:
         C.esquecer_becos_avisados(raiz, str(evento["session_id"]))
 
     contexto_texto = montar(raiz, cfg, str(evento.get("source") or "startup"), reduzido=reduzido)
+    # A variável do narrador exportada à mão não desliga mais nada, e a sessão fica sabendo.
+    aviso = "" if reduzido else C.aviso_de_narrando_invalido()
+    if aviso:
+        contexto_texto = f"{aviso}\n\n{contexto_texto}" if contexto_texto else aviso
     if not contexto_texto:
         return 0
 

@@ -108,7 +108,7 @@ def test_mesmo_beco_nao_repete_na_sessao(raiz: Path):
         "sem-diario",
     ],
 )
-def test_silencio(raiz: Path, caso: str):
+def test_silencio(raiz: Path, caso: str, narrador: str):
     prompt, extra, env_extra = CONSULTAS["modal"], {}, {}
     if caso == "sem-relacao":
         prompt = "Já tentamos pôr um cache Redis na frente das respostas?"
@@ -121,7 +121,7 @@ def test_silencio(raiz: Path, caso: str):
     elif caso == "subagente":
         extra = {"agent_id": "a-1"}
     elif caso == "narrando":
-        env_extra = {"HARNESS_MEMORIA_NARRANDO": "1"}
+        env_extra = {"HARNESS_MEMORIA_NARRANDO": narrador}
     elif caso == "sem-harness":
         (raiz / ".claude" / "harness.json").unlink()
     elif caso == "sem-diario":

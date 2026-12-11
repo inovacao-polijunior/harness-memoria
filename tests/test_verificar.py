@@ -291,10 +291,11 @@ def test_timeout_mata_a_arvore_e_libera(projeto: Path, tmp_path: Path):
 @pytest.mark.parametrize(
     "var", [("HARNESS_MEMORIA_NARRANDO", "1"), ("HARNESS_MEMORIA_SENSORES", "0")]
 )
-def test_variaveis_de_desligamento(projeto: Path, tmp_path: Path, var):
+def test_variaveis_de_desligamento(projeto: Path, tmp_path: Path, var, narrador: str):
     _config(projeto, {"nome": "testes", "comando": FALHA})
+    valor = narrador if var[0] == "HARNESS_MEMORIA_NARRANDO" else var[1]
     r = _rodar(
-        projeto, _turno_que_escreveu(tmp_path, projeto), "s-desligado", env_extra={var[0]: var[1]}
+        projeto, _turno_que_escreveu(tmp_path, projeto), "s-desligado", env_extra={var[0]: valor}
     )
     assert _saida(r) == {}
 
