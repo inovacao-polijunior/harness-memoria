@@ -795,7 +795,7 @@ def _imprime_o_ambiente(tokens: list[str]) -> bool:
             return True
         # Palavra a palavra, pelo nome do programa: `/usr/bin/env`, e o `sh -c "env|sort"`
         # que o shlex entrega como um token só.
-        for palavra in re.split(r"[\s|;&()]+", t):
+        for palavra in re.split(r"[\s|;&()<>]+", t):
             if posixpath.basename(palavra.replace("\\", "/")) in _IMPRIMEM_O_AMBIENTE:
                 return True
     return False

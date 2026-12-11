@@ -200,6 +200,7 @@ def test_comando_que_nao_le_conteudo_do_env_para_arquivo_passa(comando: str):
         "docker compose --env-file .env convert > x",
         'docker run --env-file .env img sh -c "env|sort" > x',
         'ls "$(cat .env)" 2> x',
+        'docker run --env-file .env img sh -c "env>/dev/stdout" > x',
     ],
 )
 def test_leitor_de_conteudo_do_env_para_arquivo_ou_rede_e_negado(comando: str):
