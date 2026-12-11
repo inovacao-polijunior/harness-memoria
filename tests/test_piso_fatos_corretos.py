@@ -167,7 +167,14 @@ def test_sessao_de_leitura_com_marca_da_versao_anterior_nao_grava(projeto: Path,
     uma_hora = time.time() - 3600
     os.utime(velho, (uma_hora, uma_hora))
     diff = subprocess.run(
-        ["git", "-C", str(projeto), "diff", "HEAD"], capture_output=True, text=True, check=True
+        ["git", "-C", str(projeto), "diff", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+        # A mesma decodificação do hook: no Windows o padrão é a codepage, e o CLAUDE.md
+        # tem acento — o hash da marca "antiga" sairia diferente do que o hook calcula.
+        encoding="utf-8",
+        errors="replace",
     ).stdout
     h = hashlib.sha256(diff.encode("utf-8", "replace")).hexdigest()[:16]
     (C.pasta_estado(projeto) / "diffstat_visto.txt").write_text(
