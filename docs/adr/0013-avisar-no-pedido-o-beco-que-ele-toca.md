@@ -7,8 +7,10 @@ data: 2026-11-12
 
 ## Regra
 
-- O `UserPromptSubmit` busca por texto nos becos; se o 1º passa da regra (≥ 12 e ≥ 1,3× o
-  2º que não é quase cópia dele), injeta o beco e manda chamar o consultor (ADR-0012).
+- O `UserPromptSubmit` busca por texto nos becos; se o 1º passa da regra (≥ `limiar(n)` —
+  12 a partir de 340 becos, proporcional ao idf abaixo disso — e ≥ 1,3× o 2º que não é quase
+  cópia dele, ou, abaixo de 340 becos, a regra do termo raro), injeta o beco e manda chamar
+  o consultor (ADR-0012).
 - Um aviso por beco por sessão. Nunca bloqueia; silêncio sem harness, em `/`, em pedido curto
   e em subagente.
 - Regra e vocabulário são constantes no código, não chave do `harness.json`.
@@ -126,6 +128,49 @@ Ler os 22 arquivos do diário, montar o índice e buscar levou 10 ms por pedido 
 
 Limites: 121 pedidos é pouco, "pertinente" foi julgado por uma pessoa, e o protótipo não é o
 código final. A regra é para ser revista com os disparos reais (ver "Quando revisitar").
+
+### Medição de 2026-12-10: limiar proporcional e termo raro
+
+A avaliação prática de 2026-12-10 mediu o aviso em diários do tamanho dos do NI (menos de 50
+becos): **zero disparos em 22 sondagens** (11 pedidos × diários de 15 e 60 becos), nem com
+"Celery com Redis", cópia quase literal de um beco. A melhor pontuação com 15 becos foi
+5,7-7,1, contra o limiar 12; em corpus sintético o aviso só disparava a partir de ~200
+becos. A causa é aritmética: a pontuação do BM25 é soma de idf, e o idf de um termo que só
+um beco tem é `ln(1 + (n − 0,5)/1,5)` — 2,37 com 15 becos, 3,70 com 60, 5,43 com 340. O
+limiar medido com 340 becos é inalcançável num corpus pequeno.
+
+Duas mudanças, as duas só abaixo de 340 becos (com 340 ou mais a regra é a de cima, sem
+mudança):
+
+1. **Limiar proporcional** (`busca.limiar`): `12 × idf₁(n) / idf₁(340)` — 5,2 com 15 becos,
+   7,1 com 36, 8,2 com 60.
+2. **Termo raro** (`busca._termo_raro`): o pedido cita, por inteiro, uma palavra de 6+
+   letras que está na ABORDAGEM do 1º colocado (antes do "→") e em no máximo 2 becos; aí
+   basta metade do limiar e razão ≥ 1,15. Cobre o nome de ferramenta ("Twilio", "ngrok",
+   "dateparser") que o radical de 4 letras confunde ("date" junta `dateparser` e `datetime`).
+
+Medido com `busca.melhor` nos dois diários da avaliação (15 e 60 becos, agenda por
+WhatsApp), com 17 pedidos que repetem um beco e 15 pedidos do mesmo domínio que não repetem
+nenhum, e com os mesmos 32 pedidos contra dois diários reais de outro domínio (este
+repositório, 36 becos, e o do edital de Tech Lead, 74 becos):
+
+| Diário                        | Regra            | Repetem beco (de 17) | Mesmo domínio, sem beco (de 15) | Outro domínio (de 32) |
+| ----------------------------- | ---------------- | -------------------- | ------------------------------- | --------------------- |
+| 15 becos                      | antiga (≥ 12)    | 1                    | 0                               | —                     |
+| 15 becos                      | proporcional     | 11                   | 2                               | —                     |
+| 15 becos                      | prop. + raro     | **17**               | **2**                           | —                     |
+| 60 becos                      | antiga (≥ 12)    | 5                    | 0                               | —                     |
+| 60 becos                      | prop. + raro     | **17**               | **2**                           | —                     |
+| este repositório, 36 becos    | prop. + raro     | —                    | —                               | 2                     |
+| edital de Tech Lead, 74 becos | prop. + raro     | —                    | —                               | 2                     |
+
+Dos 2 disparos no mesmo domínio, um é defensável ("atualiza a versão do FastAPI" contra o
+beco "Pydantic v1 com FastAPI novo") e um é colisão de radical ("interpretação"/"validação"
+contra "validar assinatura"). Fora do domínio, os 4 disparos são colisão de radical de 4
+letras ("README"/"Read", "sobe"). Com 5 letras no termo raro, "lista" disparava contra
+"mandar lista de horários"; com 6, não. Disparo falso custa uma chamada do consultor (~30 s,
+~US$ 0,1); o silêncio custava o beco inteiro. Os pedidos e o corpus de 15 becos estão em
+`tests/test_busca_diario_pequeno.py`.
 
 ### Becos repetidos
 
