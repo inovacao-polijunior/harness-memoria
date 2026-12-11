@@ -67,6 +67,10 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
    diário. Regras que valem aqui:
    - Máximo ~25 linhas. Se precisar de mais, o conteúdo é ADR — crie com `/novo-adr` e
      cite o ID.
+   - **A entrada tem de caber no arquivo.** Se as linhas do arquivo do mês mais as da entrada
+     passarem de `diario.teto_linhas` (400 por padrão), escreva no próximo sufixo
+     (`AAAA-MMb.md`, com o cabeçalho do mês), como o hook faz — passar do teto deixa a
+     auditoria vermelha sem correção possível, porque o diário é append-only.
    - **Append-only, no FIM do arquivo.** Nunca edite entrada anterior; se precisar
      corrigir, escreva nova entrada apontando para a antiga. A ordem cronológica é
      obrigatória e auditada: a reinjeção pega o último bloco `## AAAA-MM-DD` do arquivo,

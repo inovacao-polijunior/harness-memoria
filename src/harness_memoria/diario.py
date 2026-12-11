@@ -87,17 +87,31 @@ def forcar_utf8() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def caminho_mes(pasta: Path, cfg: ConfigDiario, quando: datetime | None = None) -> Path:
+def caminho_mes(
+    pasta: Path, cfg: ConfigDiario, quando: datetime | None = None, linhas_novas: int = 0
+) -> Path:
     """Arquivo do mês corrente, respeitando o desdobramento por teto de linhas.
 
     `2026-07.md` estourou o teto -> `2026-07b.md`, depois `2026-07c.md`.
+
+    Com `linhas_novas`, o arquivo só serve se a entrada CABE nele. Sem isso, o desdobramento
+    acontecia DEPOIS de estourar: avaliação prática de 2026-12-10, o piso anexou uma entrada
+    a um arquivo de 397 linhas, que foi para 421, e a auditoria ficou vermelha ("a próxima
+    entrada abre um novo arquivo") sem nada que o `--corrigir` resolvesse — o diário é
+    append-only. Um arquivo NOVO sempre serve, mesmo que a entrada sozinha passe do teto.
     """
     quando = quando or datetime.now()
     prefixo = quando.strftime("%Y-%m")
     ultimo = pasta / f"{prefixo}.md"
     for sufixo in ("", *SUFIXOS_DESDOBRAMENTO):
         candidato = pasta / f"{prefixo}{sufixo}.md"
-        if not candidato.exists() or _contar_linhas(candidato) < cfg.teto_linhas:
+        if not candidato.exists():
+            return candidato
+        linhas = _contar_linhas(candidato)
+        cabe = (
+            linhas + linhas_novas <= cfg.teto_linhas if linhas_novas else linhas < cfg.teto_linhas
+        )
+        if cabe:
             return candidato
         ultimo = candidato
     return ultimo
@@ -121,7 +135,8 @@ def anexar_entrada(
 ) -> Path:
     """Anexa uma entrada ao arquivo do mês. Cria o arquivo com cabeçalho se necessário."""
     quando = quando or datetime.now()
-    destino = caminho_mes(pasta, cfg, quando)
+    # `+ 1`: a linha em branco que separa a entrada da anterior.
+    destino = caminho_mes(pasta, cfg, quando, linhas_novas=len(corpo.rstrip().splitlines()) + 1)
     destino.parent.mkdir(parents=True, exist_ok=True)
 
     with _lock(destino):

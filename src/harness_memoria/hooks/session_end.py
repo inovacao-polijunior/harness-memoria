@@ -311,7 +311,9 @@ def main(argv: list[str] | None = None) -> int:
         # então rodá-lo sujaria permanentemente o mês com uma entrada de zero arquivo — que
         # a própria regra do diário proíbe. Aqui ele só mostra. É este caminho que o CI roda
         # contra o projeto sintético em todo push.
-        destino = diario.caminho_mes(cfg.pasta_diario, cfg.diario, agora)
+        destino = diario.caminho_mes(
+            cfg.pasta_diario, cfg.diario, agora, linhas_novas=len(corpo.splitlines()) + 1
+        )
         print(
             f"[{ROTULO}] autoteste: entrada NÃO gravada. Iria para "
             f"{destino.relative_to(raiz).as_posix()}:",
