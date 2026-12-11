@@ -574,8 +574,10 @@ def test_escrita_de_env_por_shell_bloqueia(comando: str):
         "grep KEY .env",
         "cat .env | grep KEY && echo ok > log.txt",
         "echo ok > log.txt",
-        # `rm .env` saiu desta lista em 2026-12-10 (ADR-0016): apagar o segredo é uma das
-        # rotas que passaram na avaliação prática; agora é negado, por decisão.
+        # `rm .env` saiu desta lista em 2026-12-10 e voltou na revisão do PR #19: apagar o
+        # segredo (ou `git rm --cached` dele) corrige um vazamento, não o causa (ADR-0016).
+        "rm .env",
+        "git rm --cached .env",
         'echo "veja .env para detalhes" > README.md',
         'printf "copie .env.example para .env" >> docs/setup.md',
     ],

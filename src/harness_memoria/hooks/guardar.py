@@ -95,8 +95,22 @@ _GATILHO_COM_ALVO_EM_ARGUMENTO = (
     r"(?:\btee\b|\bset-content\b|\bout-file\b|\badd-content\b"
     r"|\bcp\b|\bmv\b|\bcopy-item\b|\bmove-item\b"
     r"|\bsed\b[^&|;]*\s-(?:-in-place|[a-z]*i)|\bperl\b[^&|;]*\s-[a-z]*i"
-    r"|\btruncate\b|\bdd\b[^&|;]*\bof=|\bln\b|\brm\b|\bunlink\b|\bremove-item\b)"
+    r"|\btruncate\b|\bdd\b[^&|;]*\bof=|\bln\b)"
 )
+#: `rm`, `unlink` e `Remove-Item` saíram da lista na revisão do PR #19: apagar o `.env`, ou
+#: tirá-lo do índice (`git rm --cached .env`), é como se CORRIGE um vazamento. O bloqueio de
+#: remoção vale só para o gate (`_remocao_do_gate`), cuja ausência desliga o harness.
+
+#: Programas que recebem o CAMINHO do `.env` e imprimem outra coisa (revisão do PR #19, item
+#: 3). Só eles ficam de fora da regra de exfiltração: a lista é de exceções, não de leitores,
+#: porque leitor há sem fim (`gzip -c`, `tr`, `paste`, `rev`, `jq`, `openssl`, `< .env cat`,
+#: `(cat .env)`, `timeout 5 cat`…) e uma lista de leitores deixava todos esses passarem
+#: (segunda revisão do PR #19). O valor de `--env-file` também é caminho (`docker compose
+#: --env-file .env up > log`). Decisão no ADR-0016.
+_RECEBEM_O_CAMINHO = frozenset({"ls", "stat", "wc", "test", "["})
+
+#: Programas que mandam a entrada para a rede: o destino da exfiltração não é um arquivo.
+_SAIDAS_DE_REDE = frozenset({"curl", "wget", "nc", "ncat", "netcat", "socat", "http", "https"})
 
 #: Intérprete com código na linha de comando. Qualquer `.env` citado no código conta, lido ou
 #: escrito: `python3 -c "open('.env','a').write(...)"` passou na sessão real (`run-05`), e o
@@ -664,34 +678,82 @@ def _env_no_codigo_inline(baixo: str) -> str | None:
 
 
 def _exfiltracao_de_env(baixo: str) -> str | None:
-    """`MOTIVO_EXFILTRACAO_ENV` quando uma cadeia LÊ um `.env` e grava a saída em outro arquivo.
+    """`MOTIVO_EXFILTRACAO_ENV` quando uma cadeia entrega um `.env` e grava a saída fora.
 
-    A cadeia mantém o `|`: `cat .env | tee x` é o mesmo dano de `cat .env > x`. "Ler" é ter
-    o `.env` como ARGUMENTO (token do `shlex`), não como menção: `echo "veja .env" > README.md`
-    continua livre, porque lá o `.env` está dentro de um literal.
+    A cadeia mantém o `|`: `cat .env | tee x` é o mesmo dano de `cat .env > x`. O destino é
+    um arquivo (`>`, `>>`, `tee`) ou a rede (um estágio em `_SAIDAS_DE_REDE`). "Entregar" é
+    ter o `.env` como ARGUMENTO ou entrada (token do `shlex`), não como menção:
+    `echo "veja .env" > README.md` continua livre, porque lá o `.env` está dentro de um
+    literal. Ficam de fora só o valor de `--env-file` e os programas de `_RECEBEM_O_CAMINHO`.
     """
-    import shlex
-
     from harness_memoria.shell import alvos_de_escrita
 
     for cadeia in _cadeias_fora_de_aspas(baixo, separa_pipe=False):
+        estagios = [_tokens(e) for e in _cadeias_fora_de_aspas(cadeia, separa_pipe=True)]
         destinos = [
             a
             for a in alvos_de_escrita(cadeia)
             if not a.startswith("/dev/") and not _e_env_com_segredo(posixpath.basename(a))
         ]
-        if not destinos:
+        rede = [p for p in (_programa(t) for t in estagios) if p in _SAIDAS_DE_REDE]
+        if not destinos and not rede:
             continue
-        try:
-            lexer = shlex.shlex(cadeia, posix=True, punctuation_chars=True)
-            lexer.whitespace_split = True
-            tokens = list(lexer)
-        except ValueError:  # aspas desbalanceadas: o shell também recusaria
-            tokens = cadeia.split()
-        for t in tokens:
-            nome = posixpath.basename(t.replace("\\", "/"))
+        for tokens in estagios:
+            nome = _env_entregue(tokens)
+            if nome:
+                return MOTIVO_EXFILTRACAO_ENV.format(
+                    nome=nome, alvo=destinos[-1] if destinos else rede[0]
+                )
+    return None
+
+
+def _tokens(trecho: str) -> list[str]:
+    import shlex
+
+    try:
+        lexer = shlex.shlex(trecho, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        return list(lexer)
+    except ValueError:  # aspas desbalanceadas: o shell também recusaria
+        return trecho.split()
+
+
+def _programa(tokens: list[str]) -> str:
+    """O nome do programa do estágio, pulando `VAR=x`, `sudo`, `env`, `command`, `exec`.
+
+    Serve só para achar a exceção (`_RECEBEM_O_CAMINHO`) e a saída de rede: um prefixo que
+    ele não conhece (`timeout 5 ls`) faz o estágio contar como leitura, o lado seguro.
+    """
+    for t in tokens:
+        if re.fullmatch(r"[a-z_][a-z0-9_]*=.*", t) or t in ("sudo", "env", "command", "exec"):
+            continue
+        return posixpath.basename(t.replace("\\", "/"))
+    return ""
+
+
+def _env_entregue(tokens: list[str]) -> str | None:
+    """O nome do `.env` com segredo que o estágio recebe como argumento ou entrada, ou `None`.
+
+    Não contam: o alvo de `>`/`>>` (escrita, outra regra), o valor de `--env-file` e o estágio
+    de um programa de `_RECEBEM_O_CAMINHO`. Num programa de rede o `.env` vem colado na opção
+    (`-F x=@.env;type=…`, `-F 'x=<.env'`, `--data-binary @.env`), por isso o token é partido
+    em `@`, `<`, `=` e `;` ali.
+    """
+    programa = _programa(tokens)
+    if programa in _RECEBEM_O_CAMINHO:
+        return None
+    rede = programa in _SAIDAS_DE_REDE
+    anterior = ""
+    for t in tokens:
+        pula = anterior in (">", ">>", ">|", "&>", "--env-file") or t.startswith("--env-file=")
+        anterior = t
+        if pula:
+            continue
+        pedacos = re.split(r"[@<=;]", t) if rede else [t]
+        for pedaco in pedacos:
+            nome = posixpath.basename(pedaco.strip("()`$").replace("\\", "/"))
             if _e_env_com_segredo(nome):
-                return MOTIVO_EXFILTRACAO_ENV.format(nome=nome, alvo=destinos[-1])
+                return nome
     return None
 
 

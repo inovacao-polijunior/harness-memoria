@@ -57,14 +57,28 @@ uma matriz de 38 casos chamando o `guardar` direto) mediu quatro furos nas guard
 2. **Aviso de gate ausente.** `_leve.aviso_de_harness_desligado`: dois `os.path.exists` no
    pré-gate do `SessionStart`, sem import. Só no `SessionStart`, nunca no `SubagentStart`. O
    aviso não liga nada: o gate continua sendo o arquivo.
-3. **Rotas do `.env`.** `sed -i`, `perl -i`, `truncate`, `dd of=`, `ln`, `rm`, `unlink` e
-   `Remove-Item` entram em `_GATILHO_COM_ALVO_EM_ARGUMENTO`. Intérprete com código inline
+3. **Rotas do `.env`.** `sed -i`, `perl -i`, `truncate`, `dd of=` e `ln` entram em
+   `_GATILHO_COM_ALVO_EM_ARGUMENTO`. `rm`, `unlink` e `Remove-Item` NÃO entram (revisão do
+   PR #19): apagar o `.env` ou tirá-lo do índice (`git rm --cached .env`) corrige um
+   vazamento; o bloqueio de remoção vale só para o gate. Intérprete com código inline
    (`python -c`, `node -e`, `ruby -e`, `perl -e`, `php`, `deno`, `bun`) que cite `.env` —
    lendo ou escrevendo — é negado, com partição FORA de aspas (o código tem `;`). Em
    `Write`/`Edit`, o nome comparado é o do caminho e o do `realpath`.
-4. **Exfiltração.** Uma cadeia (com o `|` dentro) que tem `.env` como ARGUMENTO (token do
-   `shlex`, não menção dentro de literal) e grava em outro arquivo por `>`, `>>` ou `tee` é
-   negada com `MOTIVO_EXFILTRACAO_ENV`. `cat .env` puro continua livre no harness.
+4. **Exfiltração.** Negada com `MOTIVO_EXFILTRACAO_ENV` quando a cadeia entrega o `.env`
+   como argumento ou entrada (token do `shlex`) e a saída vai para arquivo (`>`, `>>`, `tee`)
+   ou para a rede (um estágio em `curl`, `wget`, `nc`, `socat`…, inclusive `curl -F x=@.env`,
+   `-F 'x=<.env'` e `-F "x=@.env;type=…"`). A regra é por EXCEÇÃO, não por lista de leitores:
+   a primeira versão listava `cat`, `head`, `grep`… e deixava passar `gzip -c`, `tr`, `paste`,
+   `jq`, `openssl base64 -in`, `< .env cat`, `(cat .env)` e `timeout 5 cat` (segunda revisão
+   do PR #19). Só ficam de fora o valor de `--env-file` e os programas que recebem o CAMINHO
+   (`_RECEBEM_O_CAMINHO`: `ls`, `stat`, `wc`, `test`, `[`). Programa que recebe o CAMINHO e
+   imprime outra coisa passa: `docker compose --env-file .env up > log.txt`,
+   `uv run --env-file .env pytest > out.txt`, `ls -la .env > l.txt`. `cat .env` puro continua
+   livre no harness. **`diff .env .env.example > d.txt` é negado, por decisão:** as linhas
+   que o `diff` imprime são exatamente as do `.env` que diferem do exemplo — os valores reais
+   —, então o arquivo gravado é o segredo; o `diff` no terminal continua livre (é leitura, da
+   plataforma), e quem quer saber que variável falta compara só os nomes
+   (`cut -d= -f1 .env.example`).
 5. **Leitura fica com a plataforma.** `Read` não entra no matcher. O README documenta a
    política `deny` que deveria valer (`Read(**/.env)`, `Read(**/.env.*)`,
    `Bash(cat **/.env*)`, `head`, `less`, `grep`) e diz que `guardas.caminhos` é regra de
@@ -105,8 +119,8 @@ mecanismo, não o dano. `cp .env x` já era negado pelo mesmo dano.
 controles liberados no teste (`tests/test_env_rotas_alternativas.py`,
 `tests/test_gate_protegido.py`); desligar o harness por `mv` deixa de ser silencioso.
 
-**Ruins, e aceitas:** `rm .env` passa a ser negado mesmo quando seria limpeza legítima (a
-pessoa roda); um repositório que tem `docs/adr/README.md` e nunca adotou o harness recebe o
+**Ruins, e aceitas:** a lista de leitores é das grafias conhecidas — `python script.py
+< .env > x` ou um leitor fora da lista passam; um repositório que tem `docs/adr/README.md` e nunca adotou o harness recebe o
 aviso em toda sessão (uma linha; some com `/harness-init` ou removendo o rastro). A leitura do
 `.env` continua dependendo da política gerenciada, que está fora deste repositório e tem uma
 regra inválida até alguém corrigi-la no painel.

@@ -204,9 +204,12 @@ Desligar o harness é decisão: um ADR que substitui o de adoção, e a pessoa r
 
 O `guardar` cobre **escrita e cópia** do `.env` (e `.env.*`, exceto `.example`, `.sample`,
 `.template` e `.dist`) por qualquer ferramenta de escrita — inclusive via symlink — e pelo
-shell: redirecionamento, `tee`, `cp`/`mv`, `sed -i`, `perl -i`, `truncate`, `dd of=`, `rm`,
+shell: redirecionamento, `tee`, `cp`/`mv`, `sed -i`, `perl -i`, `truncate`, `dd of=`,
 `ln -s`, intérprete com código inline (`python -c`, `node -e`, `ruby -e`) que cite o arquivo, e
-`cat .env > outro-arquivo` (exfiltração por redirecionamento).
+exfiltração: o `.env` como argumento ou entrada de uma cadeia cuja saída vai para arquivo ou
+rede (`cat .env > x`, `gzip -c .env > x.gz`, `cat .env | curl …`, `curl -F x=@.env`). Apagar o
+`.env` ou tirá-lo do índice (`rm .env`, `git rm --cached .env`) passa, e o caminho passado a
+outro programa também (`docker compose --env-file .env up > log.txt`, `ls`, `stat`, `wc`).
 
 **Leitura não é coberta pelo harness, de propósito** (ADR-0016): `Read` não está no matcher do
 `PreToolUse`. Ler segredo é papel das regras `permissions.deny` da plataforma, que valem antes
