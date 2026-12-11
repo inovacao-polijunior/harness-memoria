@@ -115,3 +115,27 @@ def test_autoteste_do_session_end_confere_o_mascaramento(projeto: Path):
     assert r.returncode == 0, r.stderr
     assert "[mascaramento]" in r.stderr
     assert "FAKE-TOKEN" not in r.stdout
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "a" * 100_000,
+        "x-" * 50_000,
+        "token" * 20_000,
+        "my_key_" * 14_000 + "=FAKE",
+        "--password" * 10_000,
+        "://u" * 25_000,
+        " -u " + "a" * 100_000,
+    ],
+    ids=["letras", "hifens", "token-repetido", "key-repetido", "flag", "url", "user"],
+)
+def test_mascara_e_linear_em_texto_grande(texto: str):
+    """Revisão do PR #19, item 5: o prefixo `[\\w-]*` antes da palavra-chave era quadrático
+    (4 mil caracteres levavam 0,24 s). O piso mascara o transcript inteiro no encerramento,
+    com orçamento de 1.500 ms."""
+    import time
+
+    t0 = time.perf_counter()
+    diario.mascarar_segredos(texto)
+    assert time.perf_counter() - t0 < 0.1

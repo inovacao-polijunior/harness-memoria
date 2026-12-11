@@ -869,7 +869,7 @@ _EXIT1_NAO_E_FALHA = frozenset({"grep", "egrep", "fgrep", "rg", "diff", "cmp", "
 MASCARA = "***"
 _SEGREDOS_EM_COMANDO = (
     # `Authorization: Bearer x` e `Basic x`.
-    (re.compile(r"(?i)\b(bearer|basic)(\s+)[^\s'\"]+"), r"\1\2" + MASCARA),
+    (re.compile(r"(?i)\b(bearer|basic)(\s{1,10})[^\s'\"]+"), r"\1\2" + MASCARA),
     # Prefixos de chave conhecidos: OpenAI/Anthropic (`sk-`), GitHub, GitLab, Slack, AWS.
     (
         re.compile(
@@ -879,13 +879,16 @@ _SEGREDOS_EM_COMANDO = (
         r"\1" + MASCARA,
     ),
     # `-u usuario:senha` / `--user usuario:senha` (curl, httpie).
-    (re.compile(r"(\s(?:-u|--user)\s+['\"]?[^\s:'\"]+):[^\s'\"]+"), r"\1:" + MASCARA),
+    (re.compile(r"(\s(?:-u|--user)\s{1,10}['\"]?[^\s:'\"]{1,200}):[^\s'\"]+"), r"\1:" + MASCARA),
     # URL com credencial: `https://usuario:senha@host`.
-    (re.compile(r"(://[^\s/:@'\"]+):[^\s/@'\"]+@"), r"\1:" + MASCARA + "@"),
-    # `TOKEN=x`, `api_key: x`, `senha=x`, `--password=x`, `X-Api-Key: x`.
+    (re.compile(r"(://[^\s/:@'\"]{1,200}):[^\s/@'\"]{1,200}@"), r"\1:" + MASCARA + "@"),
+    # `TOKEN=x`, `api_key: x`, `senha=x`, `--password=x`, `X-Api-Key: x`. Sem prefixo antes
+    # da palavra-chave (o `MY_` de `MY_TOKEN` fica no texto de qualquer jeito) e com sufixo e
+    # espaços limitados: o `[\w-]*` de antes era quadrático — 4 mil caracteres, 0,24 s
+    # (revisão do PR #19). Todo quantificador aqui é limitado ou seguido de fim certo.
     (
         re.compile(
-            r"(?i)([\w-]*(?:token|key|secret|senha|password|passwd|pwd)[\w-]*\s*[=:]\s*['\"]?)"
+            r"(?i)((?:token|key|secret|senha|password|passwd|pwd)[\w-]{0,40}\s{0,5}[=:]\s{0,5}['\"]?)"
             r"[^\s'\"&;|]+"
         ),
         r"\1" + MASCARA,
@@ -893,7 +896,7 @@ _SEGREDOS_EM_COMANDO = (
     # `--password x`, `--token x` (valor como argumento seguinte).
     (
         re.compile(
-            r"(?i)(--?(?:password|passwd|token|secret|api-key|apikey|senha)\s+['\"]?)[^\s'\"&;|]+"
+            r"(?i)(--?(?:password|passwd|token|secret|api-key|apikey|senha)\s{1,10}['\"]?)[^\s'\"&;|]+"
         ),
         r"\1" + MASCARA,
     ),
