@@ -80,6 +80,9 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
      colado na entrada anterior, em silêncio, e a auditoria reprova o arquivo.
    - Números, não adjetivos: "142 testes passando", não "testes ok".
    - **Sem segredo, sem token, sem dado pessoal.**
+   - **ADR pelo número, sem status:** `**ADRs:** ADR-0017`, não `ADR-0017 (proposed)`. O
+     status vive no frontmatter do ADR e muda; a entrada é append-only, e um "(proposed)"
+     escrito hoje vira mentira reinjetada em toda sessão depois do aceite.
 
 4. **Preencha "Tentativas descartadas" com honestidade**, uma linha por abordagem
    abandonada, exatamente nesta forma:

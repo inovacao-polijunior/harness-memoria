@@ -610,12 +610,39 @@ def _bloco_da_entrada(cfg: Config, becos: list[str], cota: int | None) -> str:
             f"que mudou estado.\n\n"
         )
     corpo = _apontar_becos_do_digest(corpo, becos, cfg)
+    corpo = _status_atual_dos_adrs(corpo, cfg)
     limite = cfg.diario.limite_injecao_chars
     if cota is not None:
         limite = max(0, min(limite, cota - len(cabecalho)))
     return cabecalho + diario.recortar_entrada(
         corpo, replace(cfg.diario, limite_injecao_chars=limite), onde
     )
+
+
+#: String, não `re.compile`: `re` é importado dentro do `try` de bootstrap, e um `compile`
+#: no nível do módulo estouraria fora da rede quando o pacote está quebrado.
+_ADR_COM_STATUS = r"\bADR-(\d{4}) \((proposed|accepted|implemented|superseded|deprecated)\)"
+
+
+def _status_atual_dos_adrs(corpo: str, cfg: Config) -> str:
+    """`ADR-NNNN (status)` da entrada com o status de HOJE, do frontmatter.
+
+    A entrada é append-only e o status do ADR muda: avaliação prática de 2026-12-10, a
+    entrada dizia "ADR-0002 (proposed)" depois do aceite, e essa frase velha era reinjetada
+    em toda sessão. Troca só o que a entrada afirma como status; "(implementa)" e outras
+    relações ficam. ADR que não existe mais fica como está.
+    """
+    if not re.search(_ADR_COM_STATUS, corpo):
+        return corpo
+    dados = adr.dados_dos_adrs(cfg.pasta_adr)
+
+    def trocar(m: re.Match[str]) -> str:
+        atual = (dados.get(m.group(1)) or {}).get("status")
+        if not atual or atual == m.group(2):
+            return m.group(0)
+        return f"ADR-{m.group(1)} ({atual}; a entrada dizia {m.group(2)})"
+
+    return re.sub(_ADR_COM_STATUS, trocar, corpo)
 
 
 def _resumo_das_automaticas(depois: list[tuple[str, str]]) -> str:

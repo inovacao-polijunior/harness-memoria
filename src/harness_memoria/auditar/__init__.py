@@ -805,6 +805,16 @@ def auditar_invioaveis(ctx: Contexto) -> None:
         return
 
     regras = invioaveis(ctx.raiz, replace(r, max_itens=10**6))
+    if not regras and r.sub_bloco and invioaveis(ctx.raiz, replace(r, sub_bloco=None)):
+        # Avaliação prática de 2026-12-10: o template trazia `sub_bloco: **NUNCA**`, e um
+        # CLAUDE.md no estilo numerado (`1. **Nunca…**`) ficava com a reafirmação muda.
+        ctx.falhar(
+            f"CLAUDE.md: a seção '{r.secao}' tem regras, mas não o sub-bloco "
+            f"'{r.sub_bloco}' que `reafirmacao.sub_bloco` pede — a reafirmação fica MUDA. "
+            f"Remova `reafirmacao.sub_bloco` do harness.json (a seção inteira vale) ou "
+            f"aponte-o para o marcador que a seção usa"
+        )
+        return
     if not regras:
         alvo = f"'{r.secao}'" + (f", sub-bloco '{r.sub_bloco}'" if r.sub_bloco else "")
         ctx.falhar(

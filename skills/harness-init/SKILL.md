@@ -48,10 +48,12 @@ do `CLAUDE.md`; o contrato é:
 - **Já existe uma seção assim?** (`## Regras invioláveis`, `## Guardrails`, `## Regras`…)
   Configure `reafirmacao.secao` com o título dela — o casamento é por prefixo, então
   `## Regras invioláveis` acha `## Regras invioláveis (guardrails)`.
-- **A seção tem sub-blocos?** Se ela divide em proibição / recomendação (`**NUNCA**` /
-  `**SEMPRE**`), aponte `reafirmacao.sub_bloco` para o de proibição absoluta. Só proibição
-  cuja violação é **silenciosa** merece reafirmação; o resto tem guarda mecânica ou não é
-  urgente.
+- **A seção tem sub-blocos?** Só se ela divide em proibição / recomendação com um marcador
+  LITERAL numa linha própria (`**NUNCA**` / `**SEMPRE**`), aponte `reafirmacao.sub_bloco`
+  para o de proibição absoluta. Confira com `grep -n '^\*\*NUNCA\*\*' CLAUDE.md` antes:
+  no estilo numerado (`1. **Nunca…**`) não há sub-bloco, e configurar um que não existe deixa
+  a reafirmação MUDA — a auditoria reprova dizendo isso. Só proibição cuja violação é
+  **silenciosa** merece reafirmação; o resto tem guarda mecânica ou não é urgente.
 - **Alguma primeira frase não cabe em uma linha?** Rode a auditoria: ela diz quais e quantos
   chars. Corrija **encurtando a primeira frase** — normalmente é trocar um `;` por `.` e
   capitalizar. O resto do raciocínio continua no item.
@@ -64,14 +66,15 @@ do `CLAUDE.md`; o contrato é:
 Crie `.claude/harness.json`. Comece **mínimo**: todo campo tem default, e config que repete
 o default é config que mente sobre ter sido pensada. Escreva só o que difere.
 
-O exemplar canônico é `${CLAUDE_PLUGIN_ROOT}/template/harness.json` — copie e ajuste os três
-campos que ele já reduz a "costuma diferir do default" (`projeto`, `reafirmacao.sub_bloco`,
-`formatadores`), em vez de reescrever um JSON à mão aqui: dois exemplares de config mínima
-divergem na primeira mudança de default sem nada acusar.
+O exemplar canônico é `${CLAUDE_PLUGIN_ROOT}/template/harness.json` — copie e ajuste
+`projeto`, em vez de reescrever um JSON à mão aqui: dois exemplares de config mínima divergem
+na primeira mudança de default sem nada acusar. Acrescente `reafirmacao.sub_bloco` só se a
+Fase 1 achou o marcador.
 
-O `formatadores` do exemplar é o de um projeto Python. Troque pelo da stack que a Fase 0
-achou, ou apague o campo se o projeto não tem formatador (sem ele, nada é formatado e nada
-quebra). O comando é argv, sem shell; se o binário não estiver no PATH, o hook só pula:
+`formatadores` não vem no exemplar: configure o da stack que a Fase 0 achou **só se o binário
+existir** nesta máquina — confira com `command -v ruff` (ou `gofmt`, `npx`, `dart`,
+`rustfmt`) antes de escrever. Formatador configurado e ausente não quebra nada (o hook pula),
+mas a config passa a mentir sobre o que formata. O comando é argv, sem shell:
 
 | Stack          | `extensoes`                  | `comando`                                  |
 | -------------- | ---------------------------- | ------------------------------------------ |
@@ -241,6 +244,20 @@ olho humano.
 
 ## Fase 7 — Registrar
 
-Isto é adoção de padrão arquitetural: vale um ADR no projeto. Use `/novo-adr`. Se o projeto
-já tinha um harness próprio, o ADR novo **estende ou substitui** o antigo — não deixe os dois
-descrevendo mecanismos concorrentes sem dizer qual vale.
+Isto é adoção de padrão arquitetural: vale um ADR no projeto. Ele nasce **`implemented`**, não
+`proposed`: `proposed` quer dizer "aguardando aprovação do humano", e aqui o humano já aprovou
+ao pedir a instalação, que as Fases 2 a 6 implementaram. Não chame `/novo-adr` (ele escreve
+`proposed` de propósito, para decisões que o agente propõe). Copie o modelo pronto:
+
+```bash
+cp "${CLAUDE_PLUGIN_ROOT}/template/adocao/0001-adotar-o-harness-de-memoria.md" docs/adr/
+sed -i.bak "s/^data: AAAA-MM-DD/data: $(date +%Y-%m-%d)/" docs/adr/0001-adotar-o-harness-de-memoria.md
+rm docs/adr/0001-adotar-o-harness-de-memoria.md.bak
+```
+
+No índice `docs/adr/README.md`, **substitua** a linha de exemplo (`0001-exemplo.md`) por
+`| [0001](0001-adotar-o-harness-de-memoria.md) | Adotar o harness de memória | implemented |`.
+Se o projeto já tem ADRs, renumere para o próximo número livre (arquivo, título e linha do
+índice). Se o projeto já tinha um harness próprio, o ADR **substitui** o antigo
+(`substitui:`/`substituido-por:`) — não deixe os dois descrevendo mecanismos concorrentes sem
+dizer qual vale. Rode a auditoria de novo.
