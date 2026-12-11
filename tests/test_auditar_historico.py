@@ -61,12 +61,145 @@ def test_corpo_de_adr_aceito_reescrito_reprova(repo: Path):
     assert _com(_auditar(repo), "o corpo mudou desde")
 
 
-def test_corpo_reescrito_e_commitado_continua_reprovando(repo: Path):
-    """A base é o commit em que o ADR virou aceito, não o HEAD: commitar não lava."""
+def _em_branch(repo: Path) -> None:
+    _git(repo, "branch", "-M", "main")
+    _git(repo, "checkout", "-q", "-b", "feature")
+
+
+def test_corpo_reescrito_e_commitado_na_branch_continua_reprovando(repo: Path):
+    """A base é a linha de base (merge-base com a main), não o HEAD: commitar não lava."""
+    _em_branch(repo)
     p = repo / ADR
     p.write_text(p.read_text(encoding="utf-8") + "\nfrase nova no fim\n", encoding="utf-8")
     _git(repo, "commit", "-q", "-am", "reescreve")
     assert _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_edicao_antiga_ja_na_main_nao_reprova(repo: Path):
+    """Revisão do PR #19: 6 de 16 repositórios reais ficaram vermelhos por edições antigas.
+
+    O que já está na main não é edição nova: a auditoria não pode reprovar um repositório
+    que passava por um texto que ninguém está mexendo agora.
+    """
+    _git(repo, "branch", "-M", "main")
+    p = repo / ADR
+    p.write_text(p.read_text(encoding="utf-8") + "\nfrase antiga\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "edição de meses atrás")
+    assert not _com(_auditar(repo), "o corpo mudou desde")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    assert not _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_commit_local_na_main_a_frente_da_origin_nao_reprova(repo: Path):
+    """plum-cali: a main local tinha commits ainda não enviados que mexeram num ADR aceito.
+
+    Na branch padrão, o que já foi commitado não é mais "edição a revisar": o portão de quem
+    commita direto na main é o pre-commit, que audita o working tree contra o HEAD.
+    """
+    _git(repo, "branch", "-M", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    p = repo / ADR
+    p.write_text(p.read_text(encoding="utf-8") + "\nfrase local\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "commit local ainda não enviado")
+    assert not _com(_auditar(repo), "o corpo mudou desde")
+    p.write_text(p.read_text(encoding="utf-8") + "\nfrase no working tree\n", encoding="utf-8")
+    assert _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_aceito_na_branch_e_editado_depois_reprova(repo: Path):
+    _git(repo, "branch", "-M", "main")
+    p = repo / ADR
+    p.write_text(
+        p.read_text(encoding="utf-8").replace("status: accepted", "status: proposed"),
+        encoding="utf-8",
+    )
+    _git(repo, "commit", "-q", "-am", "proposed na main")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    p.write_text(
+        p.read_text(encoding="utf-8").replace("status: proposed", "status: accepted"),
+        encoding="utf-8",
+    )
+    _git(repo, "commit", "-q", "-am", "aceita")
+    assert not _com(_auditar(repo), "o corpo mudou desde")
+    p.write_text(p.read_text(encoding="utf-8").replace("- feito", "- refeito"), encoding="utf-8")
+    assert _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_emenda_entre_secoes_sem_remover_linha_passa(repo: Path):
+    """A emenda vale como o ADR promete: acréscimo sob `## Emenda`, sem tirar linha do corpo.
+
+    O cheque antigo exigia o corpo original como prefixo exato, então uma emenda antes de uma
+    seção final (ou um corpo que já tinha emenda) reprovava.
+    """
+    _em_branch(repo)
+    p = repo / ADR
+    texto = p.read_text(encoding="utf-8").replace(
+        "## Plano de Implementação",
+        "## Emenda (2026-12-11)\n\n- Ver ADR-0002.\n\n## Plano de Implementação",
+    )
+    p.write_text(texto, encoding="utf-8")
+    assert not _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_emenda_que_remove_linha_do_corpo_reprova(repo: Path):
+    _em_branch(repo)
+    p = repo / ADR
+    texto = p.read_text(encoding="utf-8").replace("- feito\n", "")
+    p.write_text(texto + "\n## Emenda\n\n- tirei o feito\n", encoding="utf-8")
+    assert _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_acrescimo_fora_da_emenda_reprova(repo: Path):
+    _em_branch(repo)
+    p = repo / ADR
+    texto = p.read_text(encoding="utf-8").replace("- feito", "- feito\n- e mais isto")
+    p.write_text(texto, encoding="utf-8")
+    assert _com(_auditar(repo), "o corpo mudou desde")
+
+
+def test_custo_nao_cresce_com_adrs_que_nao_mudaram(repo: Path):
+    """validani, 106 ADRs: o cheque antigo foi de 0,07 s para 2,25 s (git log + show por ADR).
+
+    Só o que mudou desde a linha de base é lido do git; 80 ADRs aceitos com histórico e
+    nenhuma mudança não podem custar chamada de git por ADR.
+    """
+    import time
+
+    from harness_memoria.auditar import historico
+
+    idx = repo / "docs/adr/README.md"
+    linhas = []
+    for n in range(2, 82):
+        nome = f"{n:04d}-adr-{n}.md"
+        (repo / "docs/adr" / nome).write_text(
+            f"---\nstatus: accepted\ndata: 2026-01-15\n---\n\n# ADR-{n:04d} — Adr {n}\n\n"
+            "## Plano de Implementação\n\n- feito\n",
+            encoding="utf-8",
+        )
+        linhas.append(f"| [{n:04d}]({nome}) | Adr {n} | accepted |\n")
+    idx.write_text(idx.read_text(encoding="utf-8") + "".join(linhas), encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "80 ADRs")
+    _git(repo, "branch", "-M", "main")
+    chamadas = []
+    original = historico._git
+
+    def contar(raiz, *args):
+        chamadas.append(args)
+        return original(raiz, *args)
+
+    cfg = carregar(repo)
+    ctx = Contexto(raiz=repo, cfg=cfg)
+    historico._git = contar
+    try:
+        t0 = time.perf_counter()
+        historico.auditar_imutabilidade_de_adr(ctx)
+        dt = time.perf_counter() - t0
+    finally:
+        historico._git = original
+    assert ctx.falhas == []
+    assert len(chamadas) < 10, f"{len(chamadas)} chamadas de git para 81 ADRs intactos"
+    assert dt < 1.0
 
 
 def test_frontmatter_e_emenda_podem_mudar(repo: Path):
@@ -156,6 +289,39 @@ def test_link_morto_em_adr_proposed_reprova_e_em_aceito_avisa(repo: Path):
         encoding="utf-8",
     )
     assert _com(_auditar(repo), "0002-segunda.md aponta para `../nada.md`")
+
+
+def test_link_para_arquivo_antes_da_rotacao_nao_avisa(repo: Path):
+    """bot_meeting, ludi-b2c e outros: o cabeçalho do mês aponta para `arquivo/`, que só
+    passa a existir na primeira rotação. Não há o que corrigir; o aviso era ruído."""
+    d = _diario(repo)
+    d.write_text(
+        d.read_text(encoding="utf-8") + "\nMeses fechados: [`arquivo/`](arquivo/).\n",
+        encoding="utf-8",
+    )
+    ctx = _auditar(repo)
+    assert not any("arquivo/" in a for a in ctx.avisos), ctx.avisos
+
+
+def test_link_morto_antigo_em_adr_aceito_nao_avisa_e_o_novo_avisa(repo: Path):
+    """validani: 14 avisos em ADR aceito por links de meses atrás, que o texto imutável não
+    deixa corrigir. Só o link NOVO desde a linha de base merece aviso."""
+    p = repo / ADR
+    p.write_text(
+        p.read_text(encoding="utf-8") + "\nVer [velho](0033-renomeado.md).\n", encoding="utf-8"
+    )
+    _git(repo, "commit", "-q", "-am", "link que morreu depois")
+    _git(repo, "branch", "-M", "main")
+    ctx = _auditar(repo)
+    assert not any("0033-renomeado.md" in a for a in ctx.avisos), ctx.avisos
+    _git(repo, "checkout", "-q", "-b", "feature")
+    p.write_text(
+        p.read_text(encoding="utf-8") + "\n## Emenda\n\n- Ver [novo](0099-x.md).\n",
+        encoding="utf-8",
+    )
+    ctx = _auditar(repo)
+    assert any("0099-x.md" in a for a in ctx.avisos)
+    assert not any("0033-renomeado.md" in a for a in ctx.avisos)
 
 
 def test_link_morto_no_diario_avisa(repo: Path):

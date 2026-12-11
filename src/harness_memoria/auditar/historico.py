@@ -11,6 +11,7 @@ não reprovam: não saber não é motivo de falha, e o CI que quer o cheque busc
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import subprocess
@@ -25,7 +26,7 @@ from ..diario import arquivos_do_diario, becos_do_texto
 STATUS_IMUTAVEIS = frozenset({"accepted", "implemented"})
 
 #: A única coisa que pode crescer no corpo de um ADR aceito: uma seção final de emenda.
-_EMENDA = re.compile(r"^## Emenda", re.MULTILINE)
+_EMENDA = re.compile(r"^## Emenda", re.IGNORECASE)
 
 #: A ref contra a qual os becos são comparados, nesta ordem. A variável de ambiente existe
 #: para o CI de PR dizer a base exata (`HARNESS_AUDITAR_BASE=origin/${{ github.base_ref }}`).
@@ -60,17 +61,38 @@ def _corpo(texto: str) -> str:
 
 
 def _so_emendou(antes: str, agora: str) -> bool:
+    """`agora` é `antes` mais acréscimos sob seções `## Emenda`, sem linha do corpo removida.
+
+    Linha nova só vale dentro de uma seção `## Emenda…` (a seção vai do título até o próximo
+    `## `); linha em branco entra e sai livre. Nenhuma linha com texto de `antes` pode sumir
+    ou mudar — é o que o índice promete para o corpo de ADR aceito.
+    """
     if agora == antes:
         return True
-    if not agora.startswith(antes):
-        return False
-    resto = agora[len(antes) :].lstrip("\n")
-    return bool(_EMENDA.match(resto))
+    a, b = antes.splitlines(), agora.splitlines()
+    secao: list[str] = []
+    atual = ""
+    for linha in b:
+        if linha.startswith("## "):
+            atual = linha
+        secao.append(atual)
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        if tag in ("delete", "replace") and any(x.strip() for x in a[i1:i2]):
+            return False
+        for k in range(j1, j2):
+            if b[k].strip() and not _EMENDA.match(secao[k]):
+                return False
+    return True
 
 
-def _historico(raiz: Path, rel: str) -> list[tuple[str, str]]:
-    """`[(commit, caminho naquele commit)]` do arquivo, do MAIS ANTIGO ao mais novo."""
-    saida = _git(raiz, "log", "--follow", "--format=%H", "--name-only", "--", rel)
+def _historico(raiz: Path, rel: str, intervalo: str) -> list[tuple[str, str]]:
+    """`[(commit, caminho)]` do arquivo no intervalo, do MAIS ANTIGO ao mais novo.
+
+    O caminho vem relativo à raiz do repositório git (é o que `--name-only` imprime).
+    """
+    saida = _git(raiz, "log", "--follow", "--format=%H", "--name-only", intervalo, "--", rel)
     if not saida:
         return []
     pares: list[tuple[str, str]] = []
@@ -85,20 +107,68 @@ def _historico(raiz: Path, rel: str) -> list[tuple[str, str]]:
     return list(reversed(pares))
 
 
+def mudancas_desde_a_base(ctx, pasta: Path) -> tuple[str, dict[str, str | None]] | None:
+    """`(base, {caminho atual: caminho na base ou None})` do que mudou em `pasta` desde a
+    linha de base — commits fora da main, índice e working tree, inclusive arquivo novo.
+
+    Caminhos relativos à raiz do projeto. `None` quando não há git ou base: quem chama não
+    tem como separar edição nova de antiga e fica calado. Calculado uma vez por pasta.
+    """
+    cache = ctx.__dict__.setdefault("_mudancas_historico", {})
+    if pasta in cache:
+        return cache[pasta]
+    resultado = None
+    if _git(ctx.raiz, "rev-parse", "--is-inside-work-tree") is not None:
+        base = _base_dos_becos(ctx.raiz)
+        if base is not None:
+            rel = ctx.rel(pasta)
+            mudados: dict[str, str | None] = {}
+            saida = _git(ctx.raiz, "diff", "--relative", "--name-status", "-M", base, "--", rel)
+            for linha in (saida or "").splitlines():
+                campos = linha.split("\t")
+                if len(campos) == 3 and campos[0].startswith("R"):
+                    mudados[campos[2]] = campos[1]
+                elif len(campos) == 2 and campos[0] != "D":
+                    mudados[campos[1]] = None if campos[0] == "A" else campos[1]
+            novos = _git(ctx.raiz, "ls-files", "--others", "--exclude-standard", "--", rel)
+            for linha in (novos or "").splitlines():
+                if linha.strip():
+                    mudados.setdefault(linha.strip(), None)
+            resultado = (base, mudados)
+    cache[pasta] = resultado
+    return resultado
+
+
+def texto_na_base(ctx, base: str, caminho: str) -> str | None:
+    """O arquivo (caminho relativo à raiz do projeto) como estava no commit `base`."""
+    return _git(ctx.raiz, "show", f"{base}:./{caminho}")
+
+
 def auditar_imutabilidade_de_adr(ctx) -> None:
     """Corpo de ADR que já foi `accepted`/`implemented` não muda (regra 1 do índice).
 
-    A base é o PRIMEIRO commit em que o arquivo aparece com status imutável, seguindo
-    renomeio (`git log --follow`). Mudam livremente o frontmatter (status, `substituido-por`,
-    `emendado-por`) e uma seção final `## Emenda…` acrescentada depois do corpo.
+    Só a edição NOVA é conferida: o que mudou desde a linha de base (merge-base com a main,
+    `HARNESS_AUDITAR_BASE` no CI de PR), no working tree ou em commit da branch. O que já está
+    na main passou pela revisão de quando entrou, e reprovar hoje uma edição de meses atrás
+    deixaria vermelho um repositório que ninguém está mexendo (ADR-0017). A referência é a
+    versão da base, se lá o ADR já era aceito; senão, o primeiro commit da branch em que ele
+    virou aceito. Mudam livremente o frontmatter e as seções `## Emenda`.
     """
-    if _git(ctx.raiz, "rev-parse", "--is-inside-work-tree") is None:
+    mudancas = mudancas_desde_a_base(ctx, ctx.cfg.pasta_adr)
+    if mudancas is None:
         return
+    base, mudados = mudancas
     for _num, d in sorted(ctx.adrs.items()):
         f: Path = d["arquivo"]
         rel = ctx.rel(f)
-        for commit, caminho in _historico(ctx.raiz, rel):
-            antigo = _git(ctx.raiz, "show", f"{commit}:{caminho}")
+        if rel not in mudados:
+            continue
+        candidatos: list[tuple[str, str | None]] = []
+        if mudados[rel] is not None:
+            candidatos.append((base, texto_na_base(ctx, base, mudados[rel])))
+        for commit, caminho in _historico(ctx.raiz, rel, f"{base}..HEAD"):
+            candidatos.append((commit, _git(ctx.raiz, "show", f"{commit}:{caminho}")))
+        for commit, antigo in candidatos:
             if antigo is None:
                 continue
             status = (ler_frontmatter(antigo).get("status") or "").lower()
@@ -110,24 +180,36 @@ def auditar_imutabilidade_de_adr(ctx) -> None:
                 break
             if not _so_emendou(_corpo(antigo), _corpo(atual)):
                 ctx.falhar(
-                    f"{f.name}: o corpo mudou desde {commit[:7]}, o commit em que o ADR virou "
+                    f"{f.name}: o corpo mudou desde {commit[:7]}, quando o ADR já era "
                     f"`{status}` — corpo de ADR aceito é imutável (regra 1 do índice). "
-                    f"Reverta o corpo (`git show {commit[:7]}:{caminho}`) e registre a mudança "
-                    f"num ADR que emende ou substitua este; só o frontmatter e uma seção "
-                    f"final `## Emenda` podem mudar"
+                    f"Reverta o corpo (`git show {commit[:7]}:./{mudados[rel] or rel}`) e "
+                    f"registre a mudança num ADR que emende ou substitua este; só o "
+                    f"frontmatter e seções `## Emenda` acrescentadas podem mudar"
                 )
             break
 
 
 def _base_dos_becos(raiz: Path) -> str | None:
-    """O commit contra o qual os becos são comparados: o merge-base com a base, ou HEAD."""
+    """A linha de base do ADR-0017: o commit contra o qual se mede o que é edição NOVA.
+
+    1. `HARNESS_AUDITAR_BASE` (o CI de PR diz a base exata): merge-base com ela.
+    2. Na branch padrão (`main`/`master`): o HEAD. Quem commita direto na main já passou pelo
+       pre-commit, que audita o working tree; o commit local ainda não enviado não é edição a
+       revisar de novo (plum-cali tinha quatro).
+    3. Noutra branch: merge-base com `origin/main`, `origin/master`, `main` ou `master`.
+    4. Sem nenhuma dessas refs: o HEAD.
+    """
     explicita = os.environ.get(VAR_BASE)
+    head = _git(raiz, "rev-parse", "--verify", "--quiet", "HEAD")
+    if not explicita:
+        branch = (_git(raiz, "symbolic-ref", "--short", "-q", "HEAD") or "").strip()
+        if branch in ("main", "master"):
+            return head.strip() if head else None
     for ref in (explicita,) if explicita else _BASES_PADRAO:
         if ref and _git(raiz, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
             base = _git(raiz, "merge-base", "HEAD", ref)
             if base:
                 return base.strip()
-    head = _git(raiz, "rev-parse", "--verify", "--quiet", "HEAD")
     return head.strip() if head else None
 
 
