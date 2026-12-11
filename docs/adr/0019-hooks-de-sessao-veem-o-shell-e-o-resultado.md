@@ -9,7 +9,9 @@ data: 2026-12-10
 
 - Escrita é o que CONCLUIU: o piso pareia `tool_use` com `tool_result` e não lista escrita
   negada. Alvo de `>`, `>>` e `tee` dentro do projeto é escrita, no piso e no `guardar`.
-- Arquivo não rastreado conta como mudança de estado (e entra na impressão do worktree).
+- Arquivo não rastreado e não ignorado conta como mudança de estado só se foi criado ou
+  modificado DURANTE a sessão; a impressão do worktree continua compatível com a marca da
+  versão anterior; entrada de piso sem fato nenhum não é gravada.
 - `HARNESS_MEMORIA_NARRANDO` só vale com o nonce de uma marca gravada pelo `session_end`;
   outro valor é ignorado e o `SessionStart` avisa.
 - O piso mascara segredo de linha de comando; a reinjeção troca `ADR-NNNN (status)` pelo
@@ -44,14 +46,22 @@ ou ausentes no que os hooks de sessão registram e reinjetam:
    transcript (Bearer/Basic, prefixos `sk-`/`ghp_`/`glpat-`/`xox?-`/`AKIA`,
    `token|key|secret|senha|password=`, `-u user:pass`, URL com `user:pass@`,
    `--password x`). O autoteste do `session_end` monta o piso de um `curl` com Bearer falso.
+   Todo quantificador é limitado ou começa na palavra-chave: a primeira versão tinha um
+   `[\w-]*` antes dela e era quadrática (4 mil caracteres, 0,24 s; revisão do PR #19);
+   100 mil caracteres ficam abaixo de 0,1 s.
 2. `guardar._caminhos_escritos`: os alvos de `shell.alvos_de_escrita` (o mesmo parser do
    `SessionEnd`), relativos ao `cwd` do evento, recebem o ADR do caminho; o comando conta uma
    escrita para a reafirmação.
 3. `fatos_do_transcript` recolhe os ids dos `tool_result`: escrita com resultado de erro não
    conta; num transcript com resultados, escrita sem resultado também não; transcript sem
    nenhum resultado conta como antes. O `SessionEnd` soma os alvos de shell dentro do
-   projeto; `fatos_do_git` traz os não rastreados, que entram no critério de mudança e, com
-   tamanho e mtime, na impressão do worktree.
+   projeto e os não rastreados (`git ls-files --others --exclude-standard`) com mtime
+   depois do início da sessão — o primeiro `timestamp` do transcript; sem ele, o mtime da
+   marca (fim da sessão anterior); sem nenhum dos dois, nenhum conta. A impressão do
+   worktree continua sendo o hash só do `git diff HEAD`, o mesmo formato da marca da versão
+   anterior: a primeira versão pôs os não rastreados no hash, e a primeira sessão só de
+   leitura depois do autoUpdate via hash diferente e gravava uma entrada sem fato nenhum,
+   irreversível no diário (revisão do PR #19).
 4. `_comum.abrir_narrador` grava `narrador-<nonce>` no temp antes do `claude -p` e
    `fechar_narrador` apaga no `finally`; `narrando()` exige o nonce (32 hex) com marca de
    menos de 10 min. `aviso_de_narrando_invalido` entra no bloco do `SessionStart`.
