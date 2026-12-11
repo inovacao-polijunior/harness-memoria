@@ -6,7 +6,7 @@
 # (avaliação prática de 2026-12-10, sessão 09) e para commits feitos à mão.
 
 # 1. Arquivo de segredo no índice. `.example`, `.sample`, `.template` e `.dist` não têm
-#    segredo e passam.
+#    segredo e passam. Este bloqueio não depende de rede nem do auditor.
 segredos=$(git diff --cached --name-only --diff-filter=ACMR \
   | grep -E '(^|/)\.env(\.[A-Za-z0-9_-]+)?$' \
   | grep -vE '\.(example|sample|template|dist)$')
@@ -17,13 +17,24 @@ if [ -n "$segredos" ]; then
   exit 1
 fi
 
-# 2. Auditoria da documentação, na versão fixada em .githooks/harness-auditar.
-if command -v uvx >/dev/null 2>&1; then
-  sh "$(git rev-parse --show-toplevel)/.githooks/harness-auditar" || {
-    echo "harness-memoria: auditoria reprovada — corrija antes de commitar (skill /auditar-docs)." >&2
-    exit 1
-  }
-else
+# 2. Auditoria da documentação, na versão fixada em .githooks/harness-auditar. Só a auditoria
+#    que RODA e REPROVA bloqueia. Sem `uvx`, sem rede, com ref que não existe ou auditor que
+#    quebra, o commit segue com aviso: falha aberta, como o resto do harness — um pre-commit
+#    que trava todo commit por um problema de rede é desligado no primeiro dia. O CI
+#    (harness.yml) roda a mesma auditoria.
+if ! command -v uvx >/dev/null 2>&1; then
   echo "harness-memoria: uvx ausente, auditoria NÃO rodou neste commit; o CI (harness.yml) roda." >&2
+  exit 0
 fi
+saida=$(sh "$(git rev-parse --show-toplevel)/.githooks/harness-auditar" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ]; then
+  exit 0
+fi
+printf '%s\n' "$saida" >&2
+if printf '%s\n' "$saida" | grep -q "Auditoria reprovada"; then
+  echo "harness-memoria: auditoria reprovada — corrija antes de commitar (skill /auditar-docs)." >&2
+  exit 1
+fi
+echo "harness-memoria: auditoria NÃO rodou neste commit (uvx saiu com $rc sem auditar: rede, ref ou auditor); o commit segue, e o CI (harness.yml) roda." >&2
 exit 0

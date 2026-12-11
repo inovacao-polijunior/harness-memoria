@@ -36,15 +36,23 @@ nenhum hook roda, e só o que está fora do Claude Code protege o commit.
 ## Decisão
 
 1. `template/.githooks/harness-auditar`: `uvx --from "git+…/harness-memoria@${REF}"
-   harness-auditar "$@"`, com `REF="__HARNESS_REF__"` que a skill troca pelo SHA do plugin
-   instalado (`git -C ${CLAUDE_PLUGIN_ROOT} rev-parse HEAD`) ou, sem ele, pelo da `main`
-   (`git ls-remote`). Atualizar o auditor é trocar uma linha.
+   harness-auditar "$@"`, com `REF="__HARNESS_REF__"`. O
+   `skills/harness-init/fixar-auditor.sh` troca o marcador só por um SHA **confirmado por
+   `git ls-remote`**: o dos hooks instalados (`git -C ${CLAUDE_PLUGIN_ROOT} rev-parse HEAD`)
+   se o remoto o tem como ponta de ref; senão a ponta da `main`, avisando que o auditor
+   diverge dos hooks; sem remoto, não fixa nada e sai com erro (revisão do PR #19: o SHA de
+   uma cópia local que o GitHub não tem fazia o `uvx` falhar em todo commit). Com o marcador
+   ainda no arquivo, ou qualquer REF que não seja hexadecimal, o script sai com 3 sem chamar
+   o `uvx`. Atualizar o auditor é trocar uma linha.
 2. `template/.github/workflows/harness.yml`: `actions/checkout` com `fetch-depth: 0`,
    `astral-sh/setup-uv` e `sh .githooks/harness-auditar`, com `HARNESS_AUDITAR_BASE` apontando
    a branch de base do PR.
 3. `template/.githooks/pre-commit`, opcional: nega arquivo de segredo no índice (`.env`,
-   `.env.*` exceto `.example`/`.sample`/`.template`/`.dist`) e roda a auditoria fixada; sem
-   `uvx`, avisa e deixa passar (o CI é a rede).
+   `.env.*` exceto `.example`/`.sample`/`.template`/`.dist`) — sem depender de rede — e roda
+   a auditoria fixada. **Falha aberta:** só bloqueia quando a auditoria roda e imprime
+   "Auditoria reprovada"; sem `uvx`, sem rede, com ref inexistente ou auditor quebrado, avisa
+   ("auditoria NÃO rodou") e deixa passar — o CI é a rede. Um pre-commit que trava todo commit
+   por problema de rede é desligado no primeiro dia.
 4. As skills (`auditar-docs`, `novo-adr`, `encerrar-sessao`, `harness-init`) e o README do
    diário chamam `sh .githooks/harness-auditar`; o projeto antigo, sem o arquivo, usa o
    auditor do próprio plugin (`PYTHONPATH=${CLAUDE_PLUGIN_ROOT}/src`), que é a versão dos

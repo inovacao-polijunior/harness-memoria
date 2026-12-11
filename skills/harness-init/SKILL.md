@@ -168,22 +168,24 @@ um ADR aceito ou remove o `.claude/harness.json` (ADR-0018 do harness). São tr�
   com `fetch-depth: 0`, que os cheques de histórico precisam). Roda em projeto de qualquer
   stack; se o projeto já tem um workflow, pode virar um passo dele, **primeiro** no job.
 - `.githooks/pre-commit` — opcional: bloqueia arquivo de segredo no índice e roda a auditoria
-  antes do commit, mesmo quando o plugin não carregou na sessão.
+  antes do commit, mesmo quando o plugin não carregou na sessão. Só a auditoria que roda e
+  reprova bloqueia; sem `uvx`, sem rede ou com o REF inválido, ele avisa e deixa passar.
 
 ```bash
 mkdir -p .githooks .github/workflows
 for f in .githooks/harness-auditar .githooks/pre-commit .github/workflows/harness.yml; do
   [ -e "$f" ] || cp "${CLAUDE_PLUGIN_ROOT}/template/$f" "$f"
 done
-REF=$(git -C "${CLAUDE_PLUGIN_ROOT}" rev-parse HEAD 2>/dev/null \
-  || git ls-remote https://github.com/inovacao-polijunior/harness-memoria refs/heads/main | cut -f1)
-echo "fixando o auditor em $REF"
-sed -i.bak "s/__HARNESS_REF__/$REF/" .githooks/harness-auditar && rm .githooks/harness-auditar.bak
+sh "${CLAUDE_PLUGIN_ROOT}/skills/harness-init/fixar-auditor.sh" .githooks/harness-auditar
 chmod +x .githooks/harness-auditar .githooks/pre-commit
 ```
 
-Confira que `REF` saiu com 40 caracteres hexadecimais; se saiu vazio, não há rede nem plugin
-em git: pergunte ao usuário qual commit fixar, em vez de deixar `__HARNESS_REF__` no arquivo.
+O `fixar-auditor.sh` troca o `__HARNESS_REF__` só por um commit **confirmado no GitHub com
+`git ls-remote`**: o dos hooks instalados, se o remoto o tem; senão a ponta da `main`, avisando
+que o auditor diverge dos hooks até o plugin ser atualizado. Sem rede ele sai com erro e não
+fixa nada: diga isso ao usuário e rode o script de novo quando houver rede — nunca invente um
+SHA nem use o de uma cópia local que o GitHub não tem. Enquanto o REF não estiver fixado, o
+`harness-auditar` recusa rodar e o pre-commit avisa e deixa o commit passar.
 
 **Pergunte** antes de ligar o pre-commit — ele muda o fluxo de commit de todo mundo do
 projeto, e quem usa outro gerenciador de hooks (husky, lefthook) precisa encaixá-lo lá:
