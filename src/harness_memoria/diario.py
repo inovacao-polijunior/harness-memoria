@@ -884,11 +884,12 @@ _SEGREDOS_EM_COMANDO = (
     (re.compile(r"(://[^\s/:@'\"]{1,200}):[^\s/@'\"]{1,200}@"), r"\1:" + MASCARA + "@"),
     # `TOKEN=x`, `api_key: x`, `senha=x`, `--password=x`, `X-Api-Key: x`. Sem prefixo antes
     # da palavra-chave (o `MY_` de `MY_TOKEN` fica no texto de qualquer jeito) e com sufixo e
-    # espaços limitados: o `[\w-]*` de antes era quadrático — 4 mil caracteres, 0,24 s
+    # espaços limitados (120 cobre nome longo depois da palavra-chave): o `[\w-]*` de antes
+    # era quadrático — 4 mil caracteres, 0,24 s
     # (revisão do PR #19). Todo quantificador aqui é limitado ou seguido de fim certo.
     (
         re.compile(
-            r"(?i)((?:token|key|secret|senha|password|passwd|pwd)[\w-]{0,40}\s{0,5}[=:]\s{0,5}['\"]?)"
+            r"(?i)((?:token|key|secret|senha|password|passwd|pwd)[\w-]{0,120}\s{0,5}[=:]\s{0,5}['\"]?)"
             r"[^\s'\"&;|]+"
         ),
         r"\1" + MASCARA,

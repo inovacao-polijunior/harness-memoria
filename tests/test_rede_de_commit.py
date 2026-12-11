@@ -54,6 +54,8 @@ def test_workflow_do_template_audita_com_historico():
     assert "fetch-depth: 0" in texto
     assert "sh .githooks/harness-auditar" in texto
     assert "pull_request" in texto
+    # No push na main a base é o commit anterior: `origin/main` ali seria o próprio HEAD.
+    assert "github.event.before" in texto
 
 
 def test_harness_init_instala_a_rede_e_substitui_o_ref():
@@ -266,3 +268,16 @@ def test_pre_commit_bloqueia_arquivo_de_segredo_no_indice(repo_com_rede):
     assert r.returncode != 0
     assert "arquivo de segredo no índice" in r.stderr
     assert ".env.example" not in r.stderr.split("índice:")[1].split("Tire-o")[0]
+
+
+@pytestmark_posix
+@pytest.mark.parametrize("nome", [".env.production.local", "app/.env.development.local"])
+def test_pre_commit_bloqueia_env_com_varios_sufixos(repo_com_rede, nome: str):
+    raiz, env, _ = repo_com_rede
+    alvo = raiz / nome
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    alvo.write_text("FAKE=1\n", encoding="utf-8")
+    _git(raiz, "add", "-f", nome, "app.py")
+    r = _git(raiz, "commit", "-q", "-m", "x", env=env)
+    assert r.returncode != 0
+    assert nome in r.stderr

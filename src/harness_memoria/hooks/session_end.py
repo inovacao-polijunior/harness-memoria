@@ -457,6 +457,11 @@ def _nao_rastreados_da_sessao(raiz: Path, inicio: float | None) -> list[str]:
     arquivo novo de ANTES da sessão não é dela: a primeira versão pôs todos os não
     rastreados na impressão, e a sessão de leitura seguinte ao autoUpdate gravava entrada
     vazia (revisão do PR #19). Sem `inicio` conhecido, nada conta. Nunca lança.
+
+    Limites aceitos (segunda revisão do PR #19): o critério é o mtime, então conta também o
+    arquivo que outra sessão ou processo (log, build) gravou no mesmo período, e não conta o
+    que chega com mtime antigo (`cp -p`, `unzip`, `tar x`) nem o que passa dos 500 primeiros.
+    O erro aqui só acrescenta ou tira um nome da entrada do piso; não grava nem apaga nada.
     """
     if inicio is None:
         return []

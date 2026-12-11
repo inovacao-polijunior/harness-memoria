@@ -22,4 +22,8 @@ jobs:
       - name: Auditar documentação e fronteiras
         run: sh .githooks/harness-auditar
         env:
-          HARNESS_AUDITAR_BASE: origin/${{ github.base_ref || 'main' }}
+          # PR: a base do PR. Push na main: o commit de antes do push — `origin/main` ali é o
+          # próprio HEAD, e a imutabilidade de ADR e os becos apagados nunca reprovavam
+          # (revisão do PR #19). Branch nova ou force-push sem o commit antigo: a base não
+          # resolve, cai no HEAD e o cheque de histórico fica calado.
+          HARNESS_AUDITAR_BASE: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref) }}

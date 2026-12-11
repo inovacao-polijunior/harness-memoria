@@ -243,7 +243,9 @@ def auditar_becos_apagados(ctx) -> None:
     antes: list[str] = []
     for caminho in listagem.splitlines():
         if caminho.endswith(".md") and re.search(r"\d{4}-\d{2}[a-z]?\.md$", caminho):
-            texto = _git(ctx.raiz, "show", f"{base}:{caminho}")
+            # `./`: o ls-tree devolve o caminho relativo à pasta atual; sem ele o `show` lê
+            # da raiz do repositório e o projeto em subpasta ficava sem o cheque.
+            texto = _git(ctx.raiz, "show", f"{base}:./{caminho}")
             if texto:
                 antes.append(texto)
     agora: list[str] = []

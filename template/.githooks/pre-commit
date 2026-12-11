@@ -5,10 +5,11 @@
 # Roda FORA do Claude Code, então vale também quando o plugin não carregou na sessão
 # (avaliação prática de 2026-12-10, sessão 09) e para commits feitos à mão.
 
-# 1. Arquivo de segredo no índice. `.example`, `.sample`, `.template` e `.dist` não têm
+# 1. Arquivo de segredo no índice, inclusive `.env.production.local` (vários sufixos, padrão
+#    do Next.js). `.example`, `.sample`, `.template` e `.dist` não têm
 #    segredo e passam. Este bloqueio não depende de rede nem do auditor.
 segredos=$(git diff --cached --name-only --diff-filter=ACMR \
-  | grep -E '(^|/)\.env(\.[A-Za-z0-9_-]+)?$' \
+  | grep -E '(^|/)\.env(\.[A-Za-z0-9_-]+)*$' \
   | grep -vE '\.(example|sample|template|dist)$')
 if [ -n "$segredos" ]; then
   echo "harness-memoria: commit bloqueado — arquivo de segredo no índice:" >&2
@@ -21,7 +22,7 @@ fi
 #    que RODA e REPROVA bloqueia. Sem `uvx`, sem rede, com ref que não existe ou auditor que
 #    quebra, o commit segue com aviso: falha aberta, como o resto do harness — um pre-commit
 #    que trava todo commit por um problema de rede é desligado no primeiro dia. O CI
-#    (harness.yml) roda a mesma auditoria.
+#    (harness.yml) roda a mesma auditoria, contra o commit anterior do push na main.
 if ! command -v uvx >/dev/null 2>&1; then
   echo "harness-memoria: uvx ausente, auditoria NÃO rodou neste commit; o CI (harness.yml) roda." >&2
   exit 0

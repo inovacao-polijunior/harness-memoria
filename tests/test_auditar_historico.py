@@ -338,3 +338,44 @@ def test_link_relativo_ao_arquivo_e_valido(repo: Path):
     )
     ctx = _auditar(repo)
     assert not _com(ctx, "README.md aponta para")
+
+
+def _apaga_beco(raiz: Path) -> None:
+    d = _diario(raiz)
+    d.write_text(
+        d.read_text(encoding="utf-8").replace("- abordagem X → falhou. **Não repetir.**\n", ""),
+        encoding="utf-8",
+    )
+
+
+def test_push_na_main_compara_com_o_commit_anterior(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    """O CI no push passa `github.event.before`: com `origin/main` a base era o próprio HEAD."""
+    _git(repo, "branch", "-M", "main")
+    antes = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    _apaga_beco(repo)
+    _git(repo, "commit", "-q", "-am", "apaga o beco direto na main")
+    monkeypatch.setenv("HARNESS_AUDITAR_BASE", antes)
+    assert _com(_auditar(repo), "beco apagado do diário")
+
+
+def test_push_com_base_que_nao_resolve_fica_calado(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    """Branch nova: `github.event.before` é o SHA zerado. Nada de vermelho falso."""
+    monkeypatch.setenv("HARNESS_AUDITAR_BASE", "0" * 40)
+    assert not _com(_auditar(repo), "beco apagado do diário")
+
+
+def test_beco_apagado_reprova_com_o_projeto_em_subpasta_do_repo(
+    projeto: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.delenv("HARNESS_AUDITAR_BASE", raising=False)
+    topo = projeto.parent
+    _git(topo, "init", "-q")
+    _git(topo, "add", "-A")
+    _git(topo, "commit", "-q", "-m", "inicial")
+    _git(topo, "branch", "-M", "main")
+    _git(topo, "checkout", "-q", "-b", "outra")
+    _apaga_beco(projeto)
+    _git(topo, "commit", "-q", "-am", "apaga o beco")
+    assert _com(_auditar(projeto), "beco apagado do diário")

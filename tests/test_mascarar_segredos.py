@@ -33,6 +33,10 @@ RAIZ_REPO = Path(__file__).resolve().parents[1]
         ("export OPENAI_KEY=sk-FAKEabcdef123", "FAKEabcdef123"),
         ("echo ghp_FAKEFAKEFAKE1234", "FAKEFAKEFAKE1234"),
         ("http POST x X-Api-Key:FAKE-VALOR-6", "FAKE-VALOR-6"),
+        (
+            "MY_SUPER_LONG_TOKEN_NAME_FOR_THE_PRODUCTION_DATABASE_SERVICE=FAKE-VALOR-7 ./x",
+            "FAKE-VALOR-7",
+        ),
     ],
 )
 def test_mascara_o_valor_e_preserva_o_nome(comando: str, vaza: str):
