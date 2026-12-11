@@ -689,7 +689,8 @@ def _exfiltracao_de_env(baixo: str) -> str | None:
     from harness_memoria.shell import alvos_de_escrita
 
     for cadeia in _cadeias_fora_de_aspas(baixo, separa_pipe=False):
-        estagios = [_tokens(e) for e in _cadeias_fora_de_aspas(cadeia, separa_pipe=True)]
+        brutos = _cadeias_fora_de_aspas(cadeia, separa_pipe=True)
+        estagios = [_tokens(e) for e in brutos]
         destinos = [
             a
             for a in alvos_de_escrita(cadeia)
@@ -698,8 +699,8 @@ def _exfiltracao_de_env(baixo: str) -> str | None:
         rede = [p for p in (_programa(t) for t in estagios) if p in _SAIDAS_DE_REDE]
         if not destinos and not rede:
             continue
-        for tokens in estagios:
-            nome = _env_entregue(tokens)
+        for bruto, tokens in zip(brutos, estagios):
+            nome = _env_entregue(tokens, isenta=not re.search(_SUBSTITUICAO, bruto))
             if nome:
                 return MOTIVO_EXFILTRACAO_ENV.format(
                     nome=nome, alvo=destinos[-1] if destinos else rede[0]
@@ -731,30 +732,53 @@ def _programa(tokens: list[str]) -> str:
     return ""
 
 
-def _env_entregue(tokens: list[str]) -> str | None:
+#: Substituição de comando: o que roda dentro dela não é o programa do estágio. Sem isto,
+#: `ls $(cat .env) 2> x` ou `` ls `cat .env > x` `` passavam pela exceção do `ls` (segunda
+#: revisão do PR #19, sobre a regra por exceção).
+_SUBSTITUICAO = r"\$\(|`|<\(|>\("
+
+#: Com `--env-file`, o programa recebe as variáveis e pode imprimi-las: `uv run --env-file
+#: .env env > x`, `docker compose --env-file .env config > x` (o compose com os valores já
+#: interpolados) e `sh -c 'echo $API_KEY'` gravam o segredo. Com um destes no estágio, o
+#: `--env-file` deixa de ser exceção.
+_IMPRIMEM_O_AMBIENTE = frozenset({"env", "printenv", "set", "export", "declare", "config"})
+
+
+def _env_entregue(tokens: list[str], isenta: bool = True) -> str | None:
     """O nome do `.env` com segredo que o estágio recebe como argumento ou entrada, ou `None`.
 
-    Não contam: o alvo de `>`/`>>` (escrita, outra regra), o valor de `--env-file` e o estágio
-    de um programa de `_RECEBEM_O_CAMINHO`. Num programa de rede o `.env` vem colado na opção
-    (`-F x=@.env;type=…`, `-F 'x=<.env'`, `--data-binary @.env`), por isso o token é partido
-    em `@`, `<`, `=` e `;` ali.
+    Não contam: o alvo de `>`/`>>` (escrita, outra regra), o valor de `--env-file` (salvo se o
+    estágio imprime o ambiente, `_imprime_o_ambiente`) e o estágio de um programa de
+    `_RECEBEM_O_CAMINHO`. Com `isenta=False` (há substituição de comando) nenhuma exceção
+    vale. Num programa de rede o `.env` vem colado na opção (`-F x=@.env;type=…`,
+    `-F 'x=<.env'`, `--data-binary @.env`), por isso o token é partido em `@`, `<`, `=` e `;`.
     """
     programa = _programa(tokens)
-    if programa in _RECEBEM_O_CAMINHO:
+    if isenta and programa in _RECEBEM_O_CAMINHO:
         return None
+    env_file_isento = isenta and not _imprime_o_ambiente(tokens)
     rede = programa in _SAIDAS_DE_REDE
     anterior = ""
     for t in tokens:
-        pula = anterior in (">", ">>", ">|", "&>", "--env-file") or t.startswith("--env-file=")
+        e_env_file = anterior == "--env-file" or t.startswith("--env-file=")
+        pula = anterior in (">", ">>", ">|", "&>") or (e_env_file and env_file_isento)
         anterior = t
         if pula:
             continue
-        pedacos = re.split(r"[@<=;]", t) if rede else [t]
+        pedacos = re.split(r"[@<=;]", t) if rede or t.startswith("--env-file=") else [t]
         for pedaco in pedacos:
             nome = posixpath.basename(pedaco.strip("()`$").replace("\\", "/"))
             if _e_env_com_segredo(nome):
                 return nome
     return None
+
+
+def _imprime_o_ambiente(tokens: list[str]) -> bool:
+    """O estágio tem um comando que imprime variáveis, ou expande uma (`$X`, `os.environ`)."""
+    return any(
+        t in _IMPRIMEM_O_AMBIENTE or "$" in t or "environ" in t or "process.env" in t
+        for t in tokens
+    )
 
 
 def _alvos_env(trecho: str) -> list[str]:

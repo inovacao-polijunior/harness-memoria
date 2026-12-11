@@ -71,7 +71,9 @@ uma matriz de 38 casos chamando o `guardar` direto) mediu quatro furos nas guard
    a primeira versão listava `cat`, `head`, `grep`… e deixava passar `gzip -c`, `tr`, `paste`,
    `jq`, `openssl base64 -in`, `< .env cat`, `(cat .env)` e `timeout 5 cat` (segunda revisão
    do PR #19). Só ficam de fora o valor de `--env-file` e os programas que recebem o CAMINHO
-   (`_RECEBEM_O_CAMINHO`: `ls`, `stat`, `wc`, `test`, `[`). Programa que recebe o CAMINHO e
+   (`_RECEBEM_O_CAMINHO`: `ls`, `stat`, `wc`, `test`, `[`), e nenhuma das duas vale com
+   substituição de comando no estágio nem, para `--env-file`, com um comando que imprime o
+   ambiente (ver Consequências). Programa que recebe o CAMINHO e
    imprime outra coisa passa: `docker compose --env-file .env up > log.txt`,
    `uv run --env-file .env pytest > out.txt`, `ls -la .env > l.txt`. `cat .env` puro continua
    livre no harness. **`diff .env .env.example > d.txt` é negado, por decisão:** as linhas
@@ -119,8 +121,12 @@ mecanismo, não o dano. `cp .env x` já era negado pelo mesmo dano.
 controles liberados no teste (`tests/test_env_rotas_alternativas.py`,
 `tests/test_gate_protegido.py`); desligar o harness por `mv` deixa de ser silencioso.
 
-**Ruins, e aceitas:** a lista de leitores é das grafias conhecidas — `python script.py
-< .env > x` ou um leitor fora da lista passam; um repositório que tem `docs/adr/README.md` e nunca adotou o harness recebe o
+**Ruins, e aceitas:** as exceções da exfiltração confiam no programa. Com `--env-file`, um
+programa que imprime variáveis por conta própria (um teste que despeja o ambiente ao falhar,
+um script que loga a configuração) grava o segredo no arquivo de saída; a guarda nega só os
+casos reconhecíveis na linha de comando (`env`, `printenv`, `set`, `export`, `config`, `$X`,
+`os.environ`, `process.env`). Substituição de comando (`$(…)`, crase, `<(…)`) tira qualquer
+exceção do estágio. Um repositório que tem `docs/adr/README.md` e nunca adotou o harness recebe o
 aviso em toda sessão (uma linha; some com `/harness-init` ou removendo o rastro). A leitura do
 `.env` continua dependendo da política gerenciada, que está fora deste repositório e tem uma
 regra inválida até alguém corrigi-la no painel.
