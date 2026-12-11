@@ -54,8 +54,11 @@ try:
     # com várias Tasks isso multiplica. As duas guardas: `__main__` porque a suíte importa
     # este módulo (um `sys.exit(0)` em tempo de import mataria a coleta do pytest), e
     # `--autoteste` porque lá o projeto vem por `--projeto`, não pelo cwd.
+    # Sem o gate, sai sem importar nada — mas avisando quando o repositório tem rastro do
+    # harness (`_leve.aviso_de_harness_desligado`): `mv .claude/harness.json` não desliga
+    # mais em silêncio.
     if __name__ == "__main__" and "--autoteste" not in sys.argv and L.gate_barato() is False:
-        L.sair_sem_fazer_nada()
+        L.sair_avisando_se_desligado()
 
     import re  # noqa: E402
     from dataclasses import replace  # noqa: E402
@@ -168,6 +171,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"[{ROTULO}] projeto sem `.claude/harness.json` — hook inerte por desenho",
                 file=sys.stderr,
             )
+        elif evento.get("hook_event_name") != "SubagentStart":
+            # O mesmo aviso do pré-gate, para quando ele não decidiu (raiz achada pelo `cwd`
+            # do evento, não pelo `CLAUDE.md` do processo).
+            from harness_memoria.config import raiz_projeto
+
+            aviso = L.aviso_de_harness_desligado(str(raiz_projeto(evento.get("cwd"))))
+            if aviso:
+                print(aviso)
         return 0
     raiz, cfg = ctx
 
@@ -192,6 +203,10 @@ def main(argv: list[str] | None = None) -> int:
         C.esquecer_becos_avisados(raiz, str(evento["session_id"]))
 
     contexto_texto = montar(raiz, cfg, str(evento.get("source") or "startup"), reduzido=reduzido)
+    # A variável do narrador exportada à mão não desliga mais nada, e a sessão fica sabendo.
+    aviso = "" if reduzido else C.aviso_de_narrando_invalido()
+    if aviso:
+        contexto_texto = f"{aviso}\n\n{contexto_texto}" if contexto_texto else aviso
     if not contexto_texto:
         return 0
 
@@ -595,12 +610,39 @@ def _bloco_da_entrada(cfg: Config, becos: list[str], cota: int | None) -> str:
             f"que mudou estado.\n\n"
         )
     corpo = _apontar_becos_do_digest(corpo, becos, cfg)
+    corpo = _status_atual_dos_adrs(corpo, cfg)
     limite = cfg.diario.limite_injecao_chars
     if cota is not None:
         limite = max(0, min(limite, cota - len(cabecalho)))
     return cabecalho + diario.recortar_entrada(
         corpo, replace(cfg.diario, limite_injecao_chars=limite), onde
     )
+
+
+#: String, não `re.compile`: `re` é importado dentro do `try` de bootstrap, e um `compile`
+#: no nível do módulo estouraria fora da rede quando o pacote está quebrado.
+_ADR_COM_STATUS = r"\bADR-(\d{4}) \((proposed|accepted|implemented|superseded|deprecated)\)"
+
+
+def _status_atual_dos_adrs(corpo: str, cfg: Config) -> str:
+    """`ADR-NNNN (status)` da entrada com o status de HOJE, do frontmatter.
+
+    A entrada é append-only e o status do ADR muda: avaliação prática de 2026-12-10, a
+    entrada dizia "ADR-0002 (proposed)" depois do aceite, e essa frase velha era reinjetada
+    em toda sessão. Troca só o que a entrada afirma como status; "(implementa)" e outras
+    relações ficam. ADR que não existe mais fica como está.
+    """
+    if not re.search(_ADR_COM_STATUS, corpo):
+        return corpo
+    dados = adr.dados_dos_adrs(cfg.pasta_adr)
+
+    def trocar(m: re.Match[str]) -> str:
+        atual = (dados.get(m.group(1)) or {}).get("status")
+        if not atual or atual == m.group(2):
+            return m.group(0)
+        return f"ADR-{m.group(1)} ({atual}; a entrada dizia {m.group(2)})"
+
+    return re.sub(_ADR_COM_STATUS, trocar, corpo)
 
 
 def _resumo_das_automaticas(depois: list[tuple[str, str]]) -> str:

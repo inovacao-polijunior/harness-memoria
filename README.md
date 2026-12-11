@@ -46,11 +46,17 @@ claude plugin install harness-memoria@harness-casso --scope user
 
 **Auditoria** — o motor que o CI roda. Funciona em projeto de qualquer stack (Go, Java,
 Flutter, só documentação), sem instalar nada no projeto; só precisa do `uv` na máquina ou no
-runner (`astral-sh/setup-uv` no GitHub Actions):
+runner (`astral-sh/setup-uv` no GitHub Actions). A versão fica **fixada num commit**
+(ADR-0018): `/harness-init` instala no projeto `.githooks/harness-auditar` com o SHA, o
+workflow `.github/workflows/harness.yml` e um `.githooks/pre-commit` opcional, todos
+chamando o mesmo arquivo:
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria@<sha>" harness-auditar
 ```
+
+Sem o `@<sha>`, cada execução pegaria o HEAD do GitHub: o CI de um projeto mudaria de régua
+sem commit nenhum dele.
 
 Sem `uv`, na máquina de quem já tem o plugin (os hooks já exigem um Python 3.9+), o mesmo
 código roda direto do plugin: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m
@@ -61,7 +67,7 @@ Projeto Python que queira fixar a versão do auditor no próprio lock pode, em v
 instalá-lo como dependência de desenvolvimento:
 
 ```bash
-uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria"
+uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria@<sha>"
 uv run harness-auditar
 ```
 
@@ -79,7 +85,7 @@ o CI não pode depender dele. É o mesmo código, consumido de duas formas — n
 implementações.
 
 **`--corrigir` faz a parte mecânica antes de auditar.** Hoje isso é a rotação mensal do
-diário: `uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar --corrigir` move o mês fechado para
+diário: `sh .githooks/harness-auditar --corrigir` move o mês fechado para
 `docs/diario/arquivo/` (`git mv` quando rastreado), cria o mês novo com o cabeçalho, troca o
 ponteiro do CLAUDE.md e imprime cada ação sob `Correções mecânicas:`. Não faz `git add`
 nem commit, e o CI não deve rodá-lo — o CI é a rede para quem esqueceu. Opção desconhecida agora
@@ -188,6 +194,37 @@ listavam citavam só as duas primeiras, e a não anunciada é justamente a que m
 (`git add -f` tem uso legítimo para um humano). Negar uma tool call num repositório que
 nunca pediu o harness é surpresa, e surpresa em bloqueio queima a confiança no mecanismo
 inteiro.
+
+O gate é protegido (ADR-0016): num projeto com harness, o `guardar` nega `rm`, `mv`, `git rm`
+e Write vazio de `.claude/harness.json`, e o `SessionStart` de um repositório que tem
+`docs/diario/` ou `docs/adr/README.md` mas não tem o gate avisa que o harness está desligado.
+Desligar o harness é decisão: um ADR que substitui o de adoção, e a pessoa remove o arquivo.
+
+### O que a guarda de `.env` cobre, e o que fica com a política gerenciada
+
+O `guardar` cobre **escrita e cópia** do `.env` (e `.env.*`, exceto `.example`, `.sample`,
+`.template` e `.dist`) por qualquer ferramenta de escrita — inclusive via symlink — e pelo
+shell: redirecionamento, `tee`, `cp`/`mv`, `sed -i`, `perl -i`, `truncate`, `dd of=`,
+`ln -s`, intérprete com código inline (`python -c`, `node -e`, `ruby -e`) que cite o arquivo, e
+exfiltração: o `.env` como argumento ou entrada de uma cadeia cuja saída vai para arquivo ou
+rede (`cat .env > x`, `gzip -c .env > x.gz`, `cat .env | curl …`, `curl -F x=@.env`). Apagar o
+`.env` ou tirá-lo do índice (`rm .env`, `git rm --cached .env`) passa, e o caminho passado a
+outro programa também (`docker compose --env-file .env up > log.txt`, `ls`, `stat`, `wc`).
+
+**Leitura não é coberta pelo harness, de propósito** (ADR-0016): `Read` não está no matcher do
+`PreToolUse`. Ler segredo é papel das regras `permissions.deny` da plataforma, que valem antes
+de qualquer hook e já barram o `Edit` de um arquivo coberto por deny de `Read`. A política do
+NI deveria ter, no painel Enterprise ou no `.claude/settings.json` do projeto:
+
+```json
+"deny": ["Read(**/.env)", "Read(**/.env.*)", "Bash(cat **/.env*)", "Bash(head **/.env*)",
+         "Bash(less **/.env*)", "Bash(grep * **/.env*)"]
+```
+
+com `allow` para `Read(**/.env.example)`, se o projeto o usa. (A regra `Bash(cat **/.env:*)`
+mistura `*` com o sufixo `:*` e o Claude Code avisa que ela nunca casa.) Um projeto que precise
+proibir a leitura de outro tipo de arquivo (planilha com dado de aluno) usa o mesmo `deny` —
+`guardas.caminhos` é regra de escrita.
 
 A auditoria faz o oposto: sem config ela **reprova**. Quem a roda pediu por ela, e um passo
 de CI verde que não auditou nada é o pior resultado possível para um cheque.

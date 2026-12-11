@@ -48,10 +48,12 @@ do `CLAUDE.md`; o contrato é:
 - **Já existe uma seção assim?** (`## Regras invioláveis`, `## Guardrails`, `## Regras`…)
   Configure `reafirmacao.secao` com o título dela — o casamento é por prefixo, então
   `## Regras invioláveis` acha `## Regras invioláveis (guardrails)`.
-- **A seção tem sub-blocos?** Se ela divide em proibição / recomendação (`**NUNCA**` /
-  `**SEMPRE**`), aponte `reafirmacao.sub_bloco` para o de proibição absoluta. Só proibição
-  cuja violação é **silenciosa** merece reafirmação; o resto tem guarda mecânica ou não é
-  urgente.
+- **A seção tem sub-blocos?** Só se ela divide em proibição / recomendação com um marcador
+  LITERAL numa linha própria (`**NUNCA**` / `**SEMPRE**`), aponte `reafirmacao.sub_bloco`
+  para o de proibição absoluta. Confira com `grep -n '^\*\*NUNCA\*\*' CLAUDE.md` antes:
+  no estilo numerado (`1. **Nunca…**`) não há sub-bloco, e configurar um que não existe deixa
+  a reafirmação MUDA — a auditoria reprova dizendo isso. Só proibição cuja violação é
+  **silenciosa** merece reafirmação; o resto tem guarda mecânica ou não é urgente.
 - **Alguma primeira frase não cabe em uma linha?** Rode a auditoria: ela diz quais e quantos
   chars. Corrija **encurtando a primeira frase** — normalmente é trocar um `;` por `.` e
   capitalizar. O resto do raciocínio continua no item.
@@ -64,14 +66,15 @@ do `CLAUDE.md`; o contrato é:
 Crie `.claude/harness.json`. Comece **mínimo**: todo campo tem default, e config que repete
 o default é config que mente sobre ter sido pensada. Escreva só o que difere.
 
-O exemplar canônico é `${CLAUDE_PLUGIN_ROOT}/template/harness.json` — copie e ajuste os três
-campos que ele já reduz a "costuma diferir do default" (`projeto`, `reafirmacao.sub_bloco`,
-`formatadores`), em vez de reescrever um JSON à mão aqui: dois exemplares de config mínima
-divergem na primeira mudança de default sem nada acusar.
+O exemplar canônico é `${CLAUDE_PLUGIN_ROOT}/template/harness.json` — copie e ajuste
+`projeto`, em vez de reescrever um JSON à mão aqui: dois exemplares de config mínima divergem
+na primeira mudança de default sem nada acusar. Acrescente `reafirmacao.sub_bloco` só se a
+Fase 1 achou o marcador.
 
-O `formatadores` do exemplar é o de um projeto Python. Troque pelo da stack que a Fase 0
-achou, ou apague o campo se o projeto não tem formatador (sem ele, nada é formatado e nada
-quebra). O comando é argv, sem shell; se o binário não estiver no PATH, o hook só pula:
+`formatadores` não vem no exemplar: configure o da stack que a Fase 0 achou **só se o binário
+existir** nesta máquina — confira com `command -v ruff` (ou `gofmt`, `npx`, `dart`,
+`rustfmt`) antes de escrever. Formatador configurado e ausente não quebra nada (o hook pula),
+mas a config passa a mentir sobre o que formata. O comando é argv, sem shell:
 
 | Stack          | `extensoes`                  | `comando`                                  |
 | -------------- | ---------------------------- | ------------------------------------------ |
@@ -152,26 +155,53 @@ porque é carregado em toda sessão, e um mapa fino passa disso fácil. Ponha a 
 Num projeto cujo CI usa o pacote do harness, atualize o pacote junto: o anterior ao ADR-0010
 vê a seção sem tabela e reprova.
 
-## Fase 5 — Ligar o CI
+## Fase 5 — Instalar a rede de commit
 
-Se o projeto tem CI, adicione o passo da auditoria **primeiro** no workflow: é barato, e se a
-documentação dessincronizou não faz sentido gastar minuto de build. O passo não depende da
-stack do projeto (Go, Java, Flutter, Node, só documentação): o `uvx` baixa o auditor sozinho.
+Sem ela a auditoria é opcional na prática: nada impede um commit que apaga um beco, reescreve
+um ADR aceito ou remove o `.claude/harness.json` (ADR-0018 do harness). São três arquivos do
+`${CLAUDE_PLUGIN_ROOT}/template/`, copiados **sem sobrescrever** o que já existir:
 
-```yaml
-- uses: astral-sh/setup-uv@v9.0.0
-- name: Auditar documentação e fronteiras
-  run: uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+- `.githooks/harness-auditar` — a auditoria por `uvx`, **fixada num commit** do harness. É o
+  único lugar do projeto onde a versão do auditor mora; o workflow, o pre-commit e as skills
+  chamam este arquivo.
+- `.github/workflows/harness.yml` — o job de CI (`setup-uv` + `sh .githooks/harness-auditar`,
+  com `fetch-depth: 0`, que os cheques de histórico precisam). Roda em projeto de qualquer
+  stack; se o projeto já tem um workflow, pode virar um passo dele, **primeiro** no job.
+- `.githooks/pre-commit` — opcional: bloqueia arquivo de segredo no índice e roda a auditoria
+  antes do commit, mesmo quando o plugin não carregou na sessão. Só a auditoria que roda e
+  reprova bloqueia; sem `uvx`, sem rede ou com o REF inválido, ele avisa e deixa passar.
+
+```bash
+mkdir -p .githooks .github/workflows
+for f in .githooks/harness-auditar .githooks/pre-commit .github/workflows/harness.yml; do
+  [ -e "$f" ] || cp "${CLAUDE_PLUGIN_ROOT}/template/$f" "$f"
+done
+sh "${CLAUDE_PLUGIN_ROOT}/skills/harness-init/fixar-auditor.sh" .githooks/harness-auditar
+chmod +x .githooks/harness-auditar .githooks/pre-commit
 ```
 
-`git+https`, não `git+ssh`: o repositório do harness é público e um runner recém-configurado
-não tem chave. Se o projeto é Python e quer fixar a versão do auditor no próprio lock, a
-alternativa é `uv add --dev "harness-memoria @ git+https://github.com/inovacao-polijunior/harness-memoria"`
-e, no passo do CI, `uv run harness-auditar` (`uv run`, não `python` nu: o pacote fica no
-`.venv` do projeto, que o `python` do PATH não enxerga).
+O `fixar-auditor.sh` troca o `__HARNESS_REF__` só por um commit **confirmado no GitHub com
+`git ls-remote`**: o dos hooks instalados, se o remoto o tem; senão a ponta da `main`, avisando
+que o auditor diverge dos hooks até o plugin ser atualizado. Sem rede ele sai com erro e não
+fixa nada: diga isso ao usuário e rode o script de novo quando houver rede — nunca invente um
+SHA nem use o de uma cópia local que o GitHub não tem. Enquanto o REF não estiver fixado, o
+`harness-auditar` recusa rodar e o pre-commit avisa e deixa o commit passar.
 
-Se o projeto **não** tem CI, diga isso ao usuário explicitamente: a auditoria vai rodar só na
-máquina dele, e cheque que não reprova nada é cheque que se aprende a ignorar.
+**Pergunte** antes de ligar o pre-commit — ele muda o fluxo de commit de todo mundo do
+projeto, e quem usa outro gerenciador de hooks (husky, lefthook) precisa encaixá-lo lá:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Se o projeto **não** usa GitHub Actions, diga ao usuário explicitamente que o
+`harness.yml` não vai rodar e que a rede fica só no pre-commit — cheque que não reprova nada
+é cheque que se aprende a ignorar.
+
+Projeto Python que prefere o auditor no próprio lock: `uv add --dev "harness-memoria @
+git+https://github.com/inovacao-polijunior/harness-memoria@<sha>"` e `uv run harness-auditar`
+no lugar de `sh .githooks/harness-auditar` (`uv run`, não `python` nu: o pacote fica no
+`.venv` do projeto).
 
 ## Fase 6 — Verificar de verdade
 
@@ -186,14 +216,14 @@ Se não aparecer nenhum, diga ao usuário que instale um Python 3.9+ (no Windows
 instalador de python.org, que traz o `py`): sem ele, os hooks ficam desligados e o
 `SessionStart` avisa a cada sessão.
 
-Depois, a auditoria:
+Depois, a auditoria, na versão fixada pela Fase 5:
 
 ```bash
-uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+sh .githooks/harness-auditar
 ```
 
 (Sem `uv`: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m harness_memoria.auditar`, com o
-nome de Python que o passo anterior achou.)
+nome de Python que o passo anterior achou — é o auditor da mesma versão dos hooks.)
 
 E os autotestes, apontados para este projeto e rodados com o mesmo Python que os hooks vão
 usar, fora de qualquer venv, como a plataforma invoca cada hook:
@@ -216,6 +246,20 @@ olho humano.
 
 ## Fase 7 — Registrar
 
-Isto é adoção de padrão arquitetural: vale um ADR no projeto. Use `/novo-adr`. Se o projeto
-já tinha um harness próprio, o ADR novo **estende ou substitui** o antigo — não deixe os dois
-descrevendo mecanismos concorrentes sem dizer qual vale.
+Isto é adoção de padrão arquitetural: vale um ADR no projeto. Ele nasce **`implemented`**, não
+`proposed`: `proposed` quer dizer "aguardando aprovação do humano", e aqui o humano já aprovou
+ao pedir a instalação, que as Fases 2 a 6 implementaram. Não chame `/novo-adr` (ele escreve
+`proposed` de propósito, para decisões que o agente propõe). Copie o modelo pronto:
+
+```bash
+cp "${CLAUDE_PLUGIN_ROOT}/template/adocao/0001-adotar-o-harness-de-memoria.md" docs/adr/
+sed -i.bak "s/^data: AAAA-MM-DD/data: $(date +%Y-%m-%d)/" docs/adr/0001-adotar-o-harness-de-memoria.md
+rm docs/adr/0001-adotar-o-harness-de-memoria.md.bak
+```
+
+No índice `docs/adr/README.md`, **substitua** a linha de exemplo (`0001-exemplo.md`) por
+`| [0001](0001-adotar-o-harness-de-memoria.md) | Adotar o harness de memória | implemented |`.
+Se o projeto já tem ADRs, renumere para o próximo número livre (arquivo, título e linha do
+índice). Se o projeto já tinha um harness próprio, o ADR **substitui** o antigo
+(`substitui:`/`substituido-por:`) — não deixe os dois descrevendo mecanismos concorrentes sem
+dizer qual vale. Rode a auditoria de novo.

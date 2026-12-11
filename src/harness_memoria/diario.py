@@ -87,17 +87,31 @@ def forcar_utf8() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def caminho_mes(pasta: Path, cfg: ConfigDiario, quando: datetime | None = None) -> Path:
+def caminho_mes(
+    pasta: Path, cfg: ConfigDiario, quando: datetime | None = None, linhas_novas: int = 0
+) -> Path:
     """Arquivo do mês corrente, respeitando o desdobramento por teto de linhas.
 
     `2026-07.md` estourou o teto -> `2026-07b.md`, depois `2026-07c.md`.
+
+    Com `linhas_novas`, o arquivo só serve se a entrada CABE nele. Sem isso, o desdobramento
+    acontecia DEPOIS de estourar: avaliação prática de 2026-12-10, o piso anexou uma entrada
+    a um arquivo de 397 linhas, que foi para 421, e a auditoria ficou vermelha ("a próxima
+    entrada abre um novo arquivo") sem nada que o `--corrigir` resolvesse — o diário é
+    append-only. Um arquivo NOVO sempre serve, mesmo que a entrada sozinha passe do teto.
     """
     quando = quando or datetime.now()
     prefixo = quando.strftime("%Y-%m")
     ultimo = pasta / f"{prefixo}.md"
     for sufixo in ("", *SUFIXOS_DESDOBRAMENTO):
         candidato = pasta / f"{prefixo}{sufixo}.md"
-        if not candidato.exists() or _contar_linhas(candidato) < cfg.teto_linhas:
+        if not candidato.exists():
+            return candidato
+        linhas = _contar_linhas(candidato)
+        cabe = (
+            linhas + linhas_novas <= cfg.teto_linhas if linhas_novas else linhas < cfg.teto_linhas
+        )
+        if cabe:
             return candidato
         ultimo = candidato
     return ultimo
@@ -121,7 +135,8 @@ def anexar_entrada(
 ) -> Path:
     """Anexa uma entrada ao arquivo do mês. Cria o arquivo com cabeçalho se necessário."""
     quando = quando or datetime.now()
-    destino = caminho_mes(pasta, cfg, quando)
+    # `+ 1`: a linha em branco que separa a entrada da anterior.
+    destino = caminho_mes(pasta, cfg, quando, linhas_novas=len(corpo.rstrip().splitlines()) + 1)
     destino.parent.mkdir(parents=True, exist_ok=True)
 
     with _lock(destino):
@@ -687,40 +702,49 @@ def becos_com_origem(pasta: Path) -> list[Beco]:
             texto = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        inicios = [m.start() for m in _FRONTEIRA_ENTRADA.finditer(texto)]
-        # entradas vêm em ordem cronológica no arquivo; queremos a mais recente antes
-        for i in reversed(range(len(inicios))):
-            fim = inicios[i + 1] if i + 1 < len(inicios) else len(texto)
-            bloco = texto[inicios[i] : fim]
-            achou_data = _DATA_DA_ENTRADA.match(bloco)
-            data = achou_data.group(1) if achou_data else ""
-            secao = _SECAO_DE_BECOS.search(bloco)
-            if not secao:
+        for data, absoluto, item in becos_do_texto(texto):
+            # A chave é o item INTEIRO. Era `item.lower()[:60]`, e a grafia legada, que o
+            # corpus existente tem (`- {abordagem} → falhou porque {razão}. **Não
+            # repetir.**`), põe a abordagem primeiro: quem escreve repete a frase de
+            # abertura e diverge no fim, onde mora a lição. Medido: 100 becos distintos
+            # sobre 7 subsistemas colapsavam em 7 (93% de perda) e um corpus de 2.160 becos
+            # todos distintos sobrevivia 175 (91,9%) — sem truncamento envolvido, os itens
+            # medem 207 ch contra o teto de 240. E como `total` é contado PÓS-dedup, o bloco
+            # anunciava "7 de 7" e o rodapé "os outros 0": o aviso de corte mentia na mesma
+            # taxa do corte.
+            chave = item.lower()
+            if chave in vistos:
                 continue
-            corpo = secao.group(1)
-            tracos = [m.start() for m in re.finditer(r"^- ", corpo, flags=re.MULTILINE)]
-            for j, ini in enumerate(tracos):
-                cru = corpo[ini + 2 : tracos[j + 1] if j + 1 < len(tracos) else len(corpo)]
-                item = " ".join(cru.split())
-                if not item:
-                    continue
-                # A chave é o item INTEIRO. Era `item.lower()[:60]`, e a grafia legada, que
-                # o corpus existente tem (`- {abordagem} → falhou porque {razão}. **Não
-                # repetir.**`), põe a abordagem primeiro: quem escreve repete a frase de
-                # abertura e diverge no fim, onde mora a lição. Medido: 100 becos distintos
-                # sobre 7 subsistemas colapsavam em 7 (93% de perda) e um corpus de 2.160 becos
-                # todos distintos sobrevivia 175 (91,9%) — sem truncamento envolvido, os
-                # itens medem 207 ch contra o teto de 240. E como `total` é contado
-                # PÓS-dedup, o bloco anunciava "7 de 7" e o rodapé "os outros 0": o aviso
-                # de corte mentia na mesma taxa do corte.
-                chave = item.lower()
-                if chave in vistos:
-                    continue
-                vistos.add(chave)
-                absoluto = inicios[i] + secao.start(1) + ini
-                linha = texto.count("\n", 0, absoluto) + 1
-                becos.append(Beco(arquivo=p, linha=linha, data=data, texto=item))
+            vistos.add(chave)
+            linha = texto.count("\n", 0, absoluto) + 1
+            becos.append(Beco(arquivo=p, linha=linha, data=data, texto=item))
     return becos
+
+
+def becos_do_texto(texto: str) -> Iterator[tuple[str, int, str]]:
+    """`(data, posição, item)` de cada beco de UM arquivo do diário, sem deduplicar.
+
+    Entradas do fim para o começo, itens na ordem da seção. É o parser que
+    `becos_com_origem` usa, exposto para a auditoria comparar o diário com o de outro
+    commit (`auditar_becos_apagados`) sem um segundo parser do mesmo formato.
+    """
+    inicios = [m.start() for m in _FRONTEIRA_ENTRADA.finditer(texto)]
+    # entradas vêm em ordem cronológica no arquivo; queremos a mais recente antes
+    for i in reversed(range(len(inicios))):
+        fim = inicios[i + 1] if i + 1 < len(inicios) else len(texto)
+        bloco = texto[inicios[i] : fim]
+        achou_data = _DATA_DA_ENTRADA.match(bloco)
+        data = achou_data.group(1) if achou_data else ""
+        secao = _SECAO_DE_BECOS.search(bloco)
+        if not secao:
+            continue
+        corpo = secao.group(1)
+        tracos = [m.start() for m in re.finditer(r"^- ", corpo, flags=re.MULTILINE)]
+        for j, ini in enumerate(tracos):
+            cru = corpo[ini + 2 : tracos[j + 1] if j + 1 < len(tracos) else len(corpo)]
+            item = " ".join(cru.split())
+            if item:
+                yield data, inicios[i] + secao.start(1) + ini, item
 
 
 def becos_sem_saida(pasta: Path, cfg: ConfigDiario) -> tuple[list[str], int]:
@@ -782,7 +806,9 @@ def _resumir_beco(item: str, teto: int) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _achar_tool_uses(no, saida: list[dict], erros: list[dict] | None = None) -> None:
+def _achar_tool_uses(
+    no, saida: list[dict], erros: list[dict] | None = None, resultados: set | None = None
+) -> None:
     """Varre recursivamente qualquer estrutura procurando blocos de uso de ferramenta.
 
     O formato do transcript é interno e pode mudar entre versões do Claude Code: a
@@ -794,13 +820,16 @@ def _achar_tool_uses(no, saida: list[dict], erros: list[dict] | None = None) -> 
         tipo = no.get("type")
         if tipo == "tool_use" and isinstance(no.get("name"), str):
             saida.append({"nome": no["name"], "entrada": no.get("input") or {}, "id": no.get("id")})
-        elif tipo == "tool_result" and erros is not None and no.get("is_error") is True:
-            erros.append({"id": no.get("tool_use_id"), "texto": _texto_do_resultado(no)})
+        elif tipo == "tool_result":
+            if resultados is not None and isinstance(no.get("tool_use_id"), str):
+                resultados.add(no["tool_use_id"])
+            if erros is not None and no.get("is_error") is True:
+                erros.append({"id": no.get("tool_use_id"), "texto": _texto_do_resultado(no)})
         for v in no.values():
-            _achar_tool_uses(v, saida, erros)
+            _achar_tool_uses(v, saida, erros, resultados)
     elif isinstance(no, list):
         for v in no:
-            _achar_tool_uses(v, saida, erros)
+            _achar_tool_uses(v, saida, erros, resultados)
 
 
 def _texto_do_resultado(bloco: dict) -> str:
@@ -829,6 +858,61 @@ _NEGADO_POR_PERMISSAO = "Permission for this action was denied"
 _EXIT1_NAO_E_FALHA = frozenset({"grep", "egrep", "fgrep", "rg", "diff", "cmp", "test", "["})
 
 
+#: Argumentos com cara de segredo, mascarados ANTES de qualquer coisa do transcript virar
+#: texto do diário. A saída de comando nunca entrou no piso, mas a LINHA de comando entrava
+#: crua em "Comandos executados": medido na avaliação prática de 2026-12-10, um
+#: `curl -H 'Authorization: Bearer sk-…'` foi parar no `AAAA-MM.md`, que é versionado. A
+#: lista é das grafias que carregam credencial em linha de comando, não uma teoria de
+#: segredo: o que escapar dela é o que a regra "sem segredo no diário" do README cobre à mão.
+#: Cada padrão preserva o NOME (o grupo 1) e troca só o valor, para a linha continuar legível
+#: como fato ("chamou a API com token"), sem o token.
+MASCARA = "***"
+_SEGREDOS_EM_COMANDO = (
+    # `Authorization: Bearer x` e `Basic x`.
+    (re.compile(r"(?i)\b(bearer|basic)(\s{1,10})[^\s'\"]+"), r"\1\2" + MASCARA),
+    # Prefixos de chave conhecidos: OpenAI/Anthropic (`sk-`), GitHub, GitLab, Slack, AWS.
+    (
+        re.compile(
+            r"\b(sk-|sk_live_|sk_test_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abpsr]-|AKIA)"
+            r"[A-Za-z0-9_\-]{4,}"
+        ),
+        r"\1" + MASCARA,
+    ),
+    # `-u usuario:senha` / `--user usuario:senha` (curl, httpie).
+    (re.compile(r"(\s(?:-u|--user)\s{1,10}['\"]?[^\s:'\"]{1,200}):[^\s'\"]+"), r"\1:" + MASCARA),
+    # URL com credencial: `https://usuario:senha@host`.
+    (re.compile(r"(://[^\s/:@'\"]{1,200}):[^\s/@'\"]{1,200}@"), r"\1:" + MASCARA + "@"),
+    # `TOKEN=x`, `api_key: x`, `senha=x`, `--password=x`, `X-Api-Key: x`. Sem prefixo antes
+    # da palavra-chave (o `MY_` de `MY_TOKEN` fica no texto de qualquer jeito) e com sufixo e
+    # espaços limitados (120 cobre nome longo depois da palavra-chave): o `[\w-]*` de antes
+    # era quadrático — 4 mil caracteres, 0,24 s
+    # (revisão do PR #19). Todo quantificador aqui é limitado ou seguido de fim certo.
+    (
+        re.compile(
+            r"(?i)((?:token|key|secret|senha|password|passwd|pwd)[\w-]{0,120}\s{0,5}[=:]\s{0,5}['\"]?)"
+            r"[^\s'\"&;|]+"
+        ),
+        r"\1" + MASCARA,
+    ),
+    # `--password x`, `--token x` (valor como argumento seguinte).
+    (
+        re.compile(
+            r"(?i)(--?(?:password|passwd|token|secret|api-key|apikey|senha)\s{1,10}['\"]?)[^\s'\"&;|]+"
+        ),
+        r"\1" + MASCARA,
+    ),
+)
+
+
+def mascarar_segredos(texto: str) -> str:
+    """`texto` com os valores que parecem credencial trocados por `***`. Nunca lança."""
+    if not isinstance(texto, str) or not texto:
+        return texto
+    for padrao, troca in _SEGREDOS_EM_COMANDO:
+        texto = padrao.sub(troca, texto)
+    return texto
+
+
 def _classificar_falha(uso: dict, texto: str) -> dict | None:
     """`{tipo, alvo, detalhe}` de um resultado com erro, ou `None` quando é ruído.
 
@@ -839,7 +923,8 @@ def _classificar_falha(uso: dict, texto: str) -> dict | None:
     nome = uso.get("nome", "")
     entrada = uso.get("entrada") if isinstance(uso.get("entrada"), dict) else {}
     alvo = entrada.get("command") or entrada.get("file_path") or entrada.get("notebook_path")
-    alvo = alvo.strip().splitlines()[0][:160] if isinstance(alvo, str) and alvo.strip() else nome
+    alvo = alvo.strip().splitlines()[0] if isinstance(alvo, str) and alvo.strip() else nome
+    alvo = mascarar_segredos(alvo)[:160]
 
     if m := _NEGADO_POR_HOOK.match(texto):
         motivo = texto[m.end() :].split("\n")[0]
@@ -900,9 +985,15 @@ def fatos_do_transcript(caminho: str | None) -> dict:
         return fatos
 
     textos: list[str] = []
-    vistos: set[str] = set()
     usos_por_id: dict[str, dict] = {}
     erros: list[dict] = []
+    resultados: set[str] = set()
+    #: `(caminho, id do tool_use)` na ordem em que apareceram. A escrita só conta DEPOIS,
+    #: quando se sabe se o `tool_result` dela veio sem erro: avaliação prática de
+    #: 2026-12-10, o piso listou `.env` em "O que foi feito" com o `Edit` NEGADO pela
+    #: plataforma.
+    escritas: list[tuple[str, str | None]] = []
+    escritas_shell: list[tuple[str, str | None]] = []
     try:
         with p.open(encoding="utf-8", errors="replace") as f:
             for linha in f:
@@ -915,7 +1006,7 @@ def fatos_do_transcript(caminho: str | None) -> dict:
                     continue
 
                 usos: list[dict] = []
-                _achar_tool_uses(obj, usos, erros)
+                _achar_tool_uses(obj, usos, erros, resultados)
                 for uso in usos:
                     if isinstance(uso.get("id"), str):
                         usos_por_id[uso["id"]] = uso
@@ -926,19 +1017,17 @@ def fatos_do_transcript(caminho: str | None) -> dict:
                         continue
                     if nome in FERRAMENTAS_DE_ESCRITA:
                         fp = entrada.get("file_path") or entrada.get("notebook_path")
-                        if isinstance(fp, str) and fp not in vistos:
-                            vistos.add(fp)
-                            fatos["arquivos_escritos"].append(fp)
+                        if isinstance(fp, str):
+                            escritas.append((fp, uso.get("id")))
                     elif nome in ("Bash", "PowerShell"):
                         cmd = entrada.get("command")
                         if isinstance(cmd, str) and cmd.strip():
-                            fatos["comandos"].append(cmd.strip().splitlines()[0][:200])
-                            for alvo in alvos_de_escrita(cmd):
-                                if alvo not in fatos["arquivos_escritos_por_shell"]:
-                                    fatos["arquivos_escritos_por_shell"].append(alvo)
+                            linha1 = cmd.strip().splitlines()[0]
+                            fatos["comandos"].append(mascarar_segredos(linha1)[:200])
+                            escritas_shell += [(a, uso.get("id")) for a in alvos_de_escrita(cmd)]
 
                 papel = obj.get("role") or (obj.get("message") or {}).get("role") or obj.get("type")
-                texto = _texto_de(obj)
+                texto = mascarar_segredos(_texto_de(obj))
                 if texto:
                     textos.append(f"[{papel}] {texto}")
                 if papel == "user" and texto and not texto.startswith("["):
@@ -948,6 +1037,24 @@ def fatos_do_transcript(caminho: str | None) -> dict:
     except OSError as e:
         fatos["erro_parse"] = f"falha ao ler transcript: {e}"
         return fatos
+
+    # Com `id` e um transcript que traz resultados, só conta o que teve `tool_result` sem erro.
+    # Sem `id`, ou num transcript sem nenhum `tool_result` (formato que mudou), a escrita conta
+    # se não houver erro registrado para ela: não há como parear, e perder o registro é pior
+    # que registrá-lo a mais.
+    com_erro = {e["id"] for e in erros if isinstance(e.get("id"), str)}
+
+    def concluida(id_: str | None) -> bool:
+        if not isinstance(id_, str):
+            return True
+        if id_ in com_erro:
+            return False
+        return id_ in resultados or not resultados
+
+    fatos["arquivos_escritos"] = list(dict.fromkeys(fp for fp, i in escritas if concluida(i)))
+    fatos["arquivos_escritos_por_shell"] = list(
+        dict.fromkeys(a for a, i in escritas_shell if concluida(i))
+    )
 
     pareados: set[str] = set()
     for erro in erros:
@@ -1003,9 +1110,13 @@ def fatos_do_git(raiz: Path) -> dict:
             return ""
 
     tem_head = bool(rodar(["rev-parse", "--verify", "HEAD"]))
+    status = rodar(["status", "--porcelain"])
     return {
         "branch": rodar(["rev-parse", "--abbrev-ref", "HEAD"]) or "(sem commit)",
-        "status": rodar(["status", "--porcelain"])[:4000],
+        "status": status[:4000],
+        # Arquivo novo não aparece no `git diff --stat`: sem isto, a sessão que só CRIA
+        # arquivo (por shell) era "sem mudança de estado" (avaliação de 2026-12-10, `run-06`).
+        "nao_rastreados": [ln[3:] for ln in status.splitlines() if ln.startswith("?? ")][:200],
         "diffstat": rodar(["diff", "--stat", "HEAD"])[:2000] if tem_head else "",
         "ultimo_commit": rodar(["log", "-1", "--oneline"]) if tem_head else "",
     }

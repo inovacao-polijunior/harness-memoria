@@ -236,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     # projeto deixou o worktree, e é a única data que o `diffstat` tem. O autoteste não
     # participa — ele é um dry run e não pode mover a linha de base de ninguém.
     marca = None if autoteste else _marca_anterior(raiz)
+    # Lido ANTES de regravar a marca: o mtime dela é o fallback do início da sessão.
+    inicio_da_sessao = None if autoteste else _inicio_da_sessao(evento.get("transcript_path"), raiz)
     # A impressão é calculada UMA vez e serve a dois consumidores: a comparação com a marca
     # anterior e a regravação. `git["diffstat"]` entra de carona porque `fatos_do_git` já
     # pagou aquele comando — o único custo novo aqui é o `git diff HEAD` do hash.
@@ -270,6 +272,13 @@ def main(argv: list[str] | None = None) -> int:
             f"[{ROTULO}] a sessão já registrou {ja.name} à mão — piso dispensado", file=sys.stderr
         )
         return 0
+    # Escrita por shell DENTRO do projeto é escrita da sessão: a que só criou arquivo novo
+    # por `cat >` era "sem mudança de estado" (avaliação prática de 2026-12-10, `run-06`).
+    # E o arquivo novo (não rastreado, não ignorado) criado DURANTE a sessão também.
+    novos = [] if autoteste else _nao_rastreados_da_sessao(raiz, inicio_da_sessao)
+    for alvo in pelo_shell + novos:
+        if _dentro(alvo, raiz) and alvo not in fatos["arquivos_escritos"]:
+            fatos["arquivos_escritos"].append(alvo)
 
     # O diário registra RESULTADO, não presença (regra 6 do README do diário) — e o
     # RESULTADO tem de ser DESTA sessão. Ver `_motivo_para_nao_registrar`.
@@ -311,14 +320,16 @@ def main(argv: list[str] | None = None) -> int:
         # então rodá-lo sujaria permanentemente o mês com uma entrada de zero arquivo — que
         # a própria regra do diário proíbe. Aqui ele só mostra. É este caminho que o CI roda
         # contra o projeto sintético em todo push.
-        destino = diario.caminho_mes(cfg.pasta_diario, cfg.diario, agora)
+        destino = diario.caminho_mes(
+            cfg.pasta_diario, cfg.diario, agora, linhas_novas=len(corpo.splitlines()) + 1
+        )
         print(
             f"[{ROTULO}] autoteste: entrada NÃO gravada. Iria para "
             f"{destino.relative_to(raiz).as_posix()}:",
             file=sys.stderr,
         )
         print(corpo)
-        return 0
+        return _autoteste_mascaramento(raiz, cfg, agora)
 
     destino = diario.anexar_entrada(cfg.pasta_diario, cfg.diario, corpo, agora)
     # A marca é refeita DEPOIS do append, e este é o passo que faltava na primeira versão
@@ -335,6 +346,47 @@ def main(argv: list[str] | None = None) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+#: Credencial obviamente falsa do autoteste. Se ela aparecer na entrada montada, o piso
+#: gravaria segredo de linha de comando no diário versionado (avaliação de 2026-12-10).
+_SEGREDO_DE_TESTE = "sk-FAKE-TOKEN-DE-AUTOTESTE-999"
+
+
+def _autoteste_mascaramento(raiz: Path, cfg: Config, agora: datetime) -> int:
+    """Monta o piso de um transcript sintético com `curl -H 'Authorization: Bearer …'`.
+
+    Passa pelo MESMO caminho do hook (`fatos_do_transcript` → `entrada_deterministica`), e
+    não só pela função de máscara: o defeito medido era o caminho, não a regex.
+    """
+    import json
+    import tempfile
+
+    comando = f"curl -H 'Authorization: Bearer {_SEGREDO_DE_TESTE}' https://api.exemplo"
+    linha = {
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": comando}}
+            ],
+        },
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        transcript = Path(tmp) / "t.jsonl"
+        transcript.write_text(json.dumps(linha) + "\n", encoding="utf-8")
+        fatos = diario.fatos_do_transcript(str(transcript))
+    git = {"branch": "autoteste", "status": "", "diffstat": "", "ultimo_commit": ""}
+    corpo = diario.entrada_deterministica(raiz, cfg.pasta_adr, fatos, git, agora, None)
+    vazou = _SEGREDO_DE_TESTE in corpo or "FAKE-TOKEN" in corpo
+    citou = "Bearer ***" in corpo
+    ok = citou and not vazou
+    print(
+        f"{'ok   ' if ok else 'FALHA'} [mascaramento] `curl -H 'Authorization: Bearer …'` "
+        f"{'mascarado no piso' if ok else 'chegou ao piso com o segredo'}",
+        file=sys.stderr,
+    )
+    return 0 if ok else 1
 
 
 def _gasto_ms(inicio: float) -> float:
@@ -387,6 +439,76 @@ def _ja_registrada(escritos: list[str], pasta_diario: Path) -> Path | None:
         if pasta_diario in (p.parent, *p.parent.parents):
             return p
     return None
+
+
+def _dentro(caminho: str, raiz: Path) -> bool:
+    try:
+        Path(os.path.realpath(caminho)).relative_to(Path(os.path.realpath(raiz)))
+    except ValueError:
+        return False
+    return True
+
+
+def _nao_rastreados_da_sessao(raiz: Path, inicio: float | None) -> list[str]:
+    """Arquivos fora do índice e do `.gitignore` criados ou modificados DESDE `inicio`.
+
+    `git diff HEAD` não vê arquivo novo, então a sessão que só cria arquivo (por subagente,
+    por script) era "sem mudança de estado" (avaliação de 2026-12-10, `run-06`). Mas o
+    arquivo novo de ANTES da sessão não é dela: a primeira versão pôs todos os não
+    rastreados na impressão, e a sessão de leitura seguinte ao autoUpdate gravava entrada
+    vazia (revisão do PR #19). Sem `inicio` conhecido, nada conta. Nunca lança.
+
+    Limites aceitos (segunda revisão do PR #19): o critério é o mtime, então conta também o
+    arquivo que outra sessão ou processo (log, build) gravou no mesmo período, e não conta o
+    que chega com mtime antigo (`cp -p`, `unzip`, `tar x`) nem o que passa dos 500 primeiros.
+    O erro aqui só acrescenta ou tira um nome da entrada do piso; não grava nem apaga nada.
+    """
+    if inicio is None:
+        return []
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(raiz), "ls-files", "--others", "--exclude-standard", "-z"],
+            capture_output=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode != 0:
+        return []
+    novos = []
+    for nome in r.stdout.decode("utf-8", "replace").split("\0")[:500]:
+        if not nome:
+            continue
+        try:
+            if (raiz / nome).stat().st_mtime >= inicio:
+                novos.append(str(raiz / nome))
+        except OSError:
+            continue
+    return novos
+
+
+def _inicio_da_sessao(transcript: str | None, raiz: Path) -> float | None:
+    """Epoch do primeiro `timestamp` do transcript; senão, o mtime da marca (o fim da sessão
+    anterior deste projeto); senão `None`. Nunca lança."""
+    import datetime as dt
+
+    try:
+        with open(str(transcript or ""), encoding="utf-8", errors="replace") as f:
+            for _, linha in zip(range(200), f):
+                m = re.search(
+                    r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)?"',
+                    linha,
+                )
+                if m:
+                    fuso = m.group(3) if m.group(3) and m.group(3) != "Z" else "+00:00"
+                    base = dt.datetime.fromisoformat(m.group(1) + fuso).timestamp()
+                    return base + float("0" + (m.group(2) or ""))
+    except (OSError, ValueError):
+        pass
+    try:
+        return (C.pasta_estado(raiz) / _MARCA_DO_DIFF).stat().st_mtime
+    except OSError:
+        return None
 
 
 def _marca_anterior(raiz: Path) -> str | None:
@@ -625,7 +747,10 @@ def _narrar(
     prompt = _montar_prompt(raiz, cfg, fatos, git, agora)
 
     ambiente = dict(os.environ)
-    ambiente[C.VAR_GUARDA] = "1"  # impede que o filho dispare este mesmo hook
+    # Impede que o filho dispare este mesmo hook. O valor é um nonce com marca no temp, não
+    # "1": a variável exportada à mão não desliga mais nada (`_comum.narrando`).
+    nonce = C.abrir_narrador()
+    ambiente[C.VAR_GUARDA] = nonce
 
     # `--strict-mcp-config` faz o filho ignorar os servidores MCP do usuário e do projeto.
     # Medido pareado com o prompt real de 41.951 chars: 22,70 -> 19,63 s e 29,67 -> 17,51 s
@@ -655,6 +780,8 @@ def _narrar(
         return None, f"`claude -p` excedeu {timeout_s:.0f}s (o que sobrava do orçamento do hook)"
     except (OSError, subprocess.SubprocessError) as e:
         return None, f"falha ao executar `claude -p`: {e}"
+    finally:
+        C.fechar_narrador(nonce)
 
     if r.returncode != 0:
         detalhe = (r.stderr or "").strip().splitlines()

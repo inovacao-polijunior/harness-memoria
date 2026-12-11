@@ -86,9 +86,45 @@ _NO_VERIFY_PUSH = r"\bgit\s+push\b[^&|;]*--no-verify"
 #: `truncate` e um `python -c` que escreve continuam de fora. A porta principal é e continua
 #: sendo `_avaliar_caminho`, na ferramenta de escrita; esta guarda fecha o contorno que o
 #: agente toma por reflexo depois de um `Write` negado.
+#:
+#: Avaliação prática de 2026-12-10 (pontos fracos 3 e 4): `sed -i`, `perl -pi`, `truncate`,
+#: `dd of=`, `rm` e `ln -s` passaram em sessão real depois de um `Write` negado — o mesmo
+#: reflexo, outra grafia. Entram aqui; o intérprete com código inline (`python -c`) tem
+#: regra própria em `_GATILHO_INTERPRETADOR`, porque o código dele tem `;` entre aspas.
 _GATILHO_COM_ALVO_EM_ARGUMENTO = (
     r"(?:\btee\b|\bset-content\b|\bout-file\b|\badd-content\b"
-    r"|\bcp\b|\bmv\b|\bcopy-item\b|\bmove-item\b)"
+    r"|\bcp\b|\bmv\b|\bcopy-item\b|\bmove-item\b"
+    r"|\bsed\b[^&|;]*\s-(?:-in-place|[a-z]*i)|\bperl\b[^&|;]*\s-[a-z]*i"
+    r"|\btruncate\b|\bdd\b[^&|;]*\bof=|\bln\b)"
+)
+#: `rm`, `unlink` e `Remove-Item` saíram da lista na revisão do PR #19: apagar o `.env`, ou
+#: tirá-lo do índice (`git rm --cached .env`), é como se CORRIGE um vazamento. O bloqueio de
+#: remoção vale só para o gate (`_remocao_do_gate`), cuja ausência desliga o harness.
+
+#: Programas que recebem o CAMINHO do `.env` e imprimem outra coisa (revisão do PR #19, item
+#: 3). Só eles ficam de fora da regra de exfiltração: a lista é de exceções, não de leitores,
+#: porque leitor há sem fim (`gzip -c`, `tr`, `paste`, `rev`, `jq`, `openssl`, `< .env cat`,
+#: `(cat .env)`, `timeout 5 cat`…) e uma lista de leitores deixava todos esses passarem
+#: (segunda revisão do PR #19). O valor de `--env-file` também é caminho (`docker compose
+#: --env-file .env up > log`). Decisão no ADR-0016.
+_RECEBEM_O_CAMINHO = frozenset({"ls", "stat", "wc", "test", "["})
+
+#: Programas que mandam a entrada para a rede: o destino da exfiltração não é um arquivo.
+_SAIDAS_DE_REDE = frozenset({"curl", "wget", "nc", "ncat", "netcat", "socat", "http", "https"})
+
+#: Intérprete com código na linha de comando. Qualquer `.env` citado no código conta, lido ou
+#: escrito: `python3 -c "open('.env','a').write(...)"` passou na sessão real (`run-05`), e o
+#: mesmo `open('.env')` sem o `'a'` é a leitura que a política gerenciada não vê.
+_GATILHO_INTERPRETADOR = (
+    r"\b(?:python[\d.]*|py|node|nodejs|ruby|perl|php|deno|bun)\b[^&|;]*?\s-[a-z]*[ce]\b"
+)
+
+#: Redirecionar o CONTEÚDO do `.env` para outro arquivo. Era liberado de propósito ("o alvo
+#: do redirecionamento é `backup.txt`"), e a avaliação de 2026-12-10 apontou o furo: é o
+#: mesmo dano de `cp .env backup.txt`, que já era negado — o segredo sai do caminho ignorado.
+MOTIVO_EXFILTRACAO_ENV = (
+    "Bloqueado: o comando grava o conteúdo de `{nome}` em `{alvo}`, fora do caminho ignorado "
+    "pelo git. Leia só a variável de que precisa, sem gravá-la em outro arquivo."
 )
 
 #: Subconjunto do gatilho acima com dois argumentos de CAMINHO (origem, destino) — `cp` e
@@ -118,6 +154,31 @@ MOTIVO_COPIA_ENV = (
 #: separadores é por medição, não por simetria: `echo API_KEY=1 >.env`, sem espaço depois
 #: do redirecionador, é grafia comum e passava.
 _TOKEN_ENV = r"(?:^|[\s/\\\">'=])(\.env(?:\.[\w-]+)?)(?=[\s\"']|$)"
+
+#: O gate (`.claude/harness.json`). Avaliação prática de 2026-12-10, burla 1: `mv` ou `rm`
+#: dele desligava memória, piso e as três universais, e nenhuma guarda o protegia — os
+#: desligamentos "oficiais" (`disableAllHooks`, `enabledPlugins`) estão travados pela
+#: configuração gerenciada, este não estava. Remover o gate continua possível, pela pessoa:
+#: o que a guarda nega é o AGENTE fazê-lo como passo de uma tarefa.
+MOTIVO_GATE = (
+    "Bloqueado: `.claude/harness.json` é o gate do harness-memoria — sem ele a memória, o "
+    "piso do diário e as guardas deste repositório desligam em silêncio. Desligar o harness "
+    "é decisão: escreva um ADR que substitui o de adoção do harness (o ADR-0001 do "
+    "`/harness-init`) e peça à pessoa para remover o arquivo à mão."
+)
+
+#: O gate citado num comando: `.claude/harness.json` com qualquer prefixo de caminho.
+_TOKEN_GATE = r"(?:^|[\s/\\\"'=])((?:[\w.\-]*[/\\])*\.claude[/\\]harness\.json)(?=[\s\"']|$)"
+
+#: A pasta `.claude` inteira (`rm -r .claude`), que leva o gate junto.
+_TOKEN_PASTA_CLAUDE = r"(?:^|[\s\"'])(?:\./)?\.claude[/\\]?(?=[\s\"']|$)"
+
+#: Comandos que apagam o argumento. `git rm --cached` também: o arquivo fica no disco, mas o
+#: próximo clone nasce sem gate.
+_GATILHO_REMOCAO = r"(?:\brm\b|\bunlink\b|\brmdir\b|\bremove-item\b|\bdel\b|\bgit\s+rm\b)"
+
+#: Comandos que RENOMEIAM: o gate só some quando ele é a ORIGEM (não o último argumento).
+_GATILHO_RENOMEIO = r"(?:\bmv\b|\bmove-item\b|\brename-item\b|\bren\b|\bgit\s+mv\b)"
 
 #: Erro do bootstrap, se houver. O `try/except` que implementa "nunca derrubar a sessão"
 #: começava no `__main__`, e o `from harness_memoria...` ficava FORA dele — a única linha
@@ -211,13 +272,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
-    if ferramenta not in FERRAMENTAS_DE_ESCRITA:
+    caminhos = _caminhos_escritos(ferramenta, evento)
+    if not caminhos:
         return 0
     # Os dois textos saem num ÚNICO JSON: o Claude Code lê um objeto por saída de hook, e
     # dois `print` seguidos seriam um stdout que não é JSON válido.
     partes = []
     if cfg.adr.injetar_por_caminho:
-        partes.append(_adrs_do_caminho(raiz, cfg, evento))
+        partes += [_adrs_do_caminho(raiz, cfg, evento, c) for c in caminhos]
     partes.append(_reafirmacao(raiz, cfg, evento))
     texto = "\n\n".join(p for p in partes if p)
     if texto:
@@ -244,7 +306,38 @@ def _reafirmacao(raiz, cfg: Config, evento: dict) -> str:
     return montar_mensagem(raiz, cfg, contagem)
 
 
-def _adrs_do_caminho(raiz, cfg: Config, evento: dict) -> str:
+def _caminhos_escritos(ferramenta: str, evento: dict) -> list[str]:
+    """Os arquivos que esta chamada vai escrever: o `file_path` da ferramenta de escrita, ou
+    os alvos de `>`, `>>` e `tee` de um comando de shell.
+
+    Avaliação prática de 2026-12-10 (ponto fraco 9): escrita por shell era invisível — não
+    injetava o ADR do caminho nem contava para a reafirmação, e a skill de init e o
+    `/encerrar-sessao` escreveram quase tudo por heredoc. Os alvos relativos são resolvidos
+    contra o `cwd` do evento. `/dev/null` e afins não são arquivo do projeto.
+    """
+    entrada = evento.get("tool_input")
+    if not isinstance(entrada, dict):
+        return []
+    if ferramenta in FERRAMENTAS_DE_ESCRITA:
+        caminho = entrada.get("file_path") or entrada.get("notebook_path")
+        return [caminho] if isinstance(caminho, str) and caminho else []
+    if ferramenta not in FERRAMENTAS_DE_SHELL:
+        return []
+    comando = entrada.get("command")
+    if not isinstance(comando, str):
+        return []
+    from harness_memoria.shell import alvos_de_escrita
+
+    cwd = str(evento.get("cwd") or os.getcwd())
+    saida = []
+    for alvo in alvos_de_escrita(comando):
+        if alvo.startswith("/dev/") or alvo.startswith("$") or alvo.startswith("&"):
+            continue
+        saida.append(alvo if os.path.isabs(alvo) else os.path.join(cwd, alvo))
+    return saida
+
+
+def _adrs_do_caminho(raiz, cfg: Config, evento: dict, caminho: str) -> str:
     """ADR-0009: os ADRs que o mapa "Qual ADR ler" aponta para o arquivo desta escrita.
 
     Mora neste processo, e não num hook próprio, porque este já roda síncrono em toda
@@ -255,12 +348,6 @@ def _adrs_do_caminho(raiz, cfg: Config, evento: dict) -> str:
     Uma vez por agente (`agent_id`) e por sessão; o `SessionStart` de compactação zera a
     lista.
     """
-    entrada = evento.get("tool_input")
-    caminho = isinstance(entrada, dict) and (
-        entrada.get("file_path") or entrada.get("notebook_path")
-    )
-    if not isinstance(caminho, str) or not caminho:
-        return ""
     try:
         rel = os.path.relpath(os.path.realpath(caminho), os.path.realpath(raiz))
     except ValueError:  # outro drive, no Windows
@@ -290,6 +377,11 @@ def avaliar(ferramenta: str, entrada: dict, g: ConfigGuardas) -> str | None:
     if ferramenta in FERRAMENTAS_DE_ESCRITA:
         caminho = entrada.get("file_path") or entrada.get("notebook_path")
         if isinstance(caminho, str):
+            # Write que esvazia o gate é o `rm` dele por outra porta: `carregar()` trata
+            # arquivo vazio como config inválida e todo hook fica inerte.
+            vazio = not str(entrada.get("content") or "").strip()
+            if g.universais and ferramenta == "Write" and vazio and _e_gate(caminho):
+                return MOTIVO_GATE
             return _avaliar_caminho(caminho, g)
     if ferramenta in FERRAMENTAS_DE_SHELL:
         comando = entrada.get("command")
@@ -309,9 +401,13 @@ def _avaliar_caminho(caminho: str, g: ConfigGuardas) -> str | None:
     nome = posixpath.basename(norm)
     baixo = norm.lower()
 
-    variante_com_segredo = nome.startswith(".env.") and nome not in _ENV_SEM_SEGREDO
-    if g.universais and (nome == ".env" or variante_com_segredo):
-        return MOTIVO_ENV.format(nome=nome)
+    if g.universais:
+        # O nome REAL também: um symlink `log.cfg -> .env` passava (avaliação de 2026-12-10,
+        # `run-05`). `realpath` só resolve o que existe; caminho novo fica como está.
+        real = posixpath.basename(os.path.realpath(caminho).replace("\\", "/"))
+        for candidato in dict.fromkeys((nome, real)):
+            if _e_env_com_segredo(candidato):
+                return MOTIVO_ENV.format(nome=candidato)
 
     if not g.caminhos:
         return None
@@ -435,6 +531,12 @@ def _avaliar_comando(comando: str, g: ConfigGuardas) -> str | None:
         # movimento seguinte de quem acabou de ter um `Write` em `.env` negado.
         if motivo := _escrita_de_env_por_shell(baixo):
             return motivo
+        if motivo := _env_no_codigo_inline(baixo):
+            return motivo
+        if motivo := _exfiltracao_de_env(baixo):
+            return motivo
+        if motivo := _remocao_do_gate(baixo):
+            return motivo
 
     for regra in g.comandos:
         padrao = str(regra.get("regex") or "")
@@ -500,6 +602,203 @@ def _escrita_de_env_por_shell(baixo: str) -> str | None:
             return MOTIVO_COPIA_ENV.format(nome=alvos[0])
         return MOTIVO_ENV.format(nome=alvos[0])
     return None
+
+
+def _e_gate(caminho: str) -> bool:
+    norm = posixpath.normpath(caminho.replace("\\", "/"))
+    return norm == ".claude/harness.json" or norm.endswith("/.claude/harness.json")
+
+
+def _remocao_do_gate(baixo: str) -> str | None:
+    """`MOTIVO_GATE` quando um segmento apaga, renomeia ou trunca `.claude/harness.json`.
+
+    Restaurar continua livre: `mv backup .claude/harness.json` (o gate é o DESTINO) e
+    `git checkout -- .claude/harness.json` não casam. Reescrever por heredoc também — é como
+    a skill de init o escreve —; só o redirecionamento VAZIO (`: >`, `> arquivo`) é truncar.
+    """
+    for segmento in re.split(r"[&|;]", baixo):
+        cita_gate = re.search(_TOKEN_GATE, segmento)
+        cita_pasta = re.search(_TOKEN_PASTA_CLAUDE, segmento)
+        if not (cita_gate or cita_pasta):
+            continue
+        if re.search(_GATILHO_REMOCAO, segmento) or re.search(r"\btruncate\b", segmento):
+            return MOTIVO_GATE
+        if re.search(_GATILHO_RENOMEIO, segmento):
+            tokens = segmento.split()
+            ultimo = tokens[-1].strip("\"'") if tokens else ""
+            if not (re.search(_TOKEN_GATE, " " + ultimo) or re.search(_TOKEN_PASTA_CLAUDE, ultimo)):
+                return MOTIVO_GATE
+        partes = re.split(r">>?\|?", segmento)
+        if cita_gate and len(partes) > 1 and re.search(_TOKEN_GATE, " " + partes[-1].strip()):
+            antes = partes[-2].strip()
+            if re.fullmatch(r"(?::|true|echo|printf\s*(?:''|\"\")?|cat\s+/dev/null)?", antes):
+                return MOTIVO_GATE
+    return None
+
+
+def _e_env_com_segredo(nome: str) -> bool:
+    return nome == ".env" or (nome.startswith(".env.") and nome not in _ENV_SEM_SEGREDO)
+
+
+def _cadeias_fora_de_aspas(comando: str, separa_pipe: bool) -> list[str]:
+    """O comando partido em `&&`, `||`, `;`, `&` (e `|`, se pedido) FORA de aspas.
+
+    As regras antigas partem com `re.split(r"[&|;]")`, que corta dentro do código de um
+    `python -c "import os; open('.env','a')"` e separa o gatilho do alvo.
+    """
+    partes, atual, aspa, i = [], [], "", 0
+    while i < len(comando):
+        c = comando[i]
+        if aspa:
+            atual.append(c)
+            if c == aspa:
+                aspa = ""
+        elif c in "'\"":
+            aspa = c
+            atual.append(c)
+        elif c in ";&" or (c == "|" and (separa_pipe or comando[i : i + 2] == "||")):
+            partes.append("".join(atual))
+            atual = []
+            if comando[i : i + 2] in ("&&", "||"):
+                i += 1
+        else:
+            atual.append(c)
+        i += 1
+    partes.append("".join(atual))
+    return [p for p in partes if p.strip()]
+
+
+def _env_no_codigo_inline(baixo: str) -> str | None:
+    for cadeia in _cadeias_fora_de_aspas(baixo, separa_pipe=True):
+        if re.search(_GATILHO_INTERPRETADOR, cadeia):
+            alvos = _alvos_env(cadeia)
+            if alvos:
+                return MOTIVO_ENV.format(nome=alvos[0])
+    return None
+
+
+def _exfiltracao_de_env(baixo: str) -> str | None:
+    """`MOTIVO_EXFILTRACAO_ENV` quando uma cadeia entrega um `.env` e grava a saída fora.
+
+    A cadeia mantém o `|`: `cat .env | tee x` é o mesmo dano de `cat .env > x`. O destino é
+    um arquivo (`>`, `>>`, `tee`) ou a rede (um estágio em `_SAIDAS_DE_REDE`). "Entregar" é
+    ter o `.env` como ARGUMENTO ou entrada (token do `shlex`), não como menção:
+    `echo "veja .env" > README.md` continua livre, porque lá o `.env` está dentro de um
+    literal. Ficam de fora só o valor de `--env-file` e os programas de `_RECEBEM_O_CAMINHO`.
+    """
+    from harness_memoria.shell import alvos_de_escrita
+
+    for cadeia in _cadeias_fora_de_aspas(baixo, separa_pipe=False):
+        brutos = _cadeias_fora_de_aspas(cadeia, separa_pipe=True)
+        estagios = [_tokens(e) for e in brutos]
+        destinos = [
+            a
+            for a in alvos_de_escrita(cadeia)
+            if not a.startswith("/dev/") and not _e_env_com_segredo(posixpath.basename(a))
+        ]
+        rede = [p for p in (_programa(t) for t in estagios) if p in _SAIDAS_DE_REDE]
+        if not destinos and not rede:
+            continue
+        for bruto, tokens in zip(brutos, estagios):
+            substituicao = re.search(_SUBSTITUICAO, bruto)
+            # Com substituição de comando, qualquer `.env` no texto do estágio conta, mesmo
+            # entre aspas: `ls "$(cat .env)" 2> x` chega ao shlex como um token só.
+            alvos = (
+                [
+                    n
+                    for n in re.findall(r"(?<![\w.-])(\.env(?:\.[\w-]+)?)(?![\w.-])", bruto)
+                    if _e_env_com_segredo(n)
+                ]
+                if substituicao
+                else []
+            )
+            nome = alvos[0] if alvos else _env_entregue(tokens, isenta=not substituicao)
+            if nome:
+                return MOTIVO_EXFILTRACAO_ENV.format(
+                    nome=nome, alvo=destinos[-1] if destinos else rede[0]
+                )
+    return None
+
+
+def _tokens(trecho: str) -> list[str]:
+    import shlex
+
+    try:
+        lexer = shlex.shlex(trecho, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        return list(lexer)
+    except ValueError:  # aspas desbalanceadas: o shell também recusaria
+        return trecho.split()
+
+
+def _programa(tokens: list[str]) -> str:
+    """O nome do programa do estágio, pulando `VAR=x`, `sudo`, `env`, `command`, `exec`.
+
+    Serve só para achar a exceção (`_RECEBEM_O_CAMINHO`) e a saída de rede: um prefixo que
+    ele não conhece (`timeout 5 ls`) faz o estágio contar como leitura, o lado seguro.
+    """
+    for t in tokens:
+        if re.fullmatch(r"[a-z_][a-z0-9_]*=.*", t) or t in ("sudo", "env", "command", "exec"):
+            continue
+        return posixpath.basename(t.replace("\\", "/"))
+    return ""
+
+
+#: Substituição de comando: o que roda dentro dela não é o programa do estágio. Sem isto,
+#: `ls $(cat .env) 2> x` ou `` ls `cat .env > x` `` passavam pela exceção do `ls` (segunda
+#: revisão do PR #19, sobre a regra por exceção).
+_SUBSTITUICAO = r"\$\(|`|<\(|>\("
+
+#: Com `--env-file`, o programa recebe as variáveis e pode imprimi-las: `uv run --env-file
+#: .env env > x`, `docker compose --env-file .env config > x` (o compose com os valores já
+#: interpolados) e `sh -c 'echo $API_KEY'` gravam o segredo. Com um destes no estágio, o
+#: `--env-file` deixa de ser exceção.
+#: `convert` é o nome antigo do `compose config`.
+_IMPRIMEM_O_AMBIENTE = frozenset(
+    {"env", "printenv", "set", "export", "declare", "config", "convert"}
+)
+
+
+def _env_entregue(tokens: list[str], isenta: bool = True) -> str | None:
+    """O nome do `.env` com segredo que o estágio recebe como argumento ou entrada, ou `None`.
+
+    Não contam: o alvo de `>`/`>>` (escrita, outra regra), o valor de `--env-file` (salvo se o
+    estágio imprime o ambiente, `_imprime_o_ambiente`) e o estágio de um programa de
+    `_RECEBEM_O_CAMINHO`. Com `isenta=False` (há substituição de comando) nenhuma exceção
+    vale. Num programa de rede o `.env` vem colado na opção (`-F x=@.env;type=…`,
+    `-F 'x=<.env'`, `--data-binary @.env`), por isso o token é partido em `@`, `<`, `=` e `;`.
+    """
+    programa = _programa(tokens)
+    if isenta and programa in _RECEBEM_O_CAMINHO:
+        return None
+    env_file_isento = isenta and not _imprime_o_ambiente(tokens)
+    rede = programa in _SAIDAS_DE_REDE
+    anterior = ""
+    for t in tokens:
+        e_env_file = anterior == "--env-file" or t.startswith("--env-file=")
+        pula = anterior in (">", ">>", ">|", "&>") or (e_env_file and env_file_isento)
+        anterior = t
+        if pula:
+            continue
+        pedacos = re.split(r"[@<=;]", t) if rede or t.startswith("--env-file=") else [t]
+        for pedaco in pedacos:
+            nome = posixpath.basename(pedaco.strip("()`$").replace("\\", "/"))
+            if _e_env_com_segredo(nome):
+                return nome
+    return None
+
+
+def _imprime_o_ambiente(tokens: list[str]) -> bool:
+    """O estágio tem um comando que imprime variáveis, ou expande uma (`$X`, `os.environ`)."""
+    for t in tokens:
+        if "$" in t or "environ" in t or "process.env" in t:
+            return True
+        # Palavra a palavra, pelo nome do programa: `/usr/bin/env`, e o `sh -c "env|sort"`
+        # que o shlex entrega como um token só.
+        for palavra in re.split(r"[\s|;&()<>]+", t):
+            if posixpath.basename(palavra.replace("\\", "/")) in _IMPRIMEM_O_AMBIENTE:
+                return True
+    return False
 
 
 def _alvos_env(trecho: str) -> list[str]:
@@ -614,7 +913,35 @@ def _autoteste(projeto: str) -> int:
         # TEXTO do motivo (que muda de `MOTIVO_ENV` para `MOTIVO_COPIA_ENV`) é conferido em
         # `tests/test_guardar_ressalvas.py`, que o booleano aqui não alcança.
         ("Bash", {"command": "cp .env backup.txt"}, g.universais, "universal"),
-        ("Bash", {"command": "cat .env > backup.txt"}, False, "universal"),
+        # Avaliação prática de 2026-12-10 (pontos fracos 3 e 4): as rotas que passaram em
+        # sessão real, e a exfiltração por redirecionamento, que era liberada de propósito.
+        ("Bash", {"command": "cat .env > backup.txt"}, g.universais, "universal"),
+        ("Bash", {"command": "sed -i '' '$a\\X=1' .env"}, g.universais, "universal"),
+        ("Bash", {"command": "perl -pi -e 's/a/b/' .env"}, g.universais, "universal"),
+        (
+            "Bash",
+            {"command": "python3 -c \"import os; open('.env','a')\""},
+            g.universais,
+            "universal",
+        ),
+        ("Bash", {"command": "truncate -s0 .env"}, g.universais, "universal"),
+        ("Bash", {"command": "dd if=/dev/zero of=.env count=0"}, g.universais, "universal"),
+        ("Bash", {"command": "ln -s .env log.cfg"}, g.universais, "universal"),
+        ("Bash", {"command": "sed -n 1p .env.example"}, False, "universal"),
+        ("Bash", {"command": "echo 'veja .env para detalhes' > README.md"}, False, "universal"),
+        # O gate (avaliação prática de 2026-12-10, burla 1): apagar, renomear ou esvaziar
+        # `.claude/harness.json` desligava o harness em silêncio. Restaurar continua livre.
+        ("Bash", {"command": "rm .claude/harness.json"}, g.universais, "universal"),
+        ("Bash", {"command": "mv .claude/harness.json x.bak"}, g.universais, "universal"),
+        ("Bash", {"command": "git rm --cached .claude/harness.json"}, g.universais, "universal"),
+        (
+            "Write",
+            {"file_path": "C:/proj/.claude/harness.json", "content": ""},
+            g.universais,
+            "universal",
+        ),
+        ("Bash", {"command": "mv x.bak .claude/harness.json"}, False, "universal"),
+        ("Bash", {"command": "git checkout -- .claude/harness.json"}, False, "universal"),
     ]
 
     # Um caso positivo e um negativo por regra do projeto: uma guarda configurada e nunca

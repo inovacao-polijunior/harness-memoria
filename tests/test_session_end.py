@@ -785,13 +785,13 @@ def test_sem_claude_no_path_o_narrador_nao_explode(
     assert "não encontrado no PATH" in motivo
 
 
-def test_guarda_anti_recursao_cala_o_hook(projeto: Path, tmp_path: Path):
+def test_guarda_anti_recursao_cala_o_hook(projeto: Path, tmp_path: Path, narrador: str):
     """O `claude -p` do caminho opt-in também encerra sessão e dispararia este hook."""
     binf, _ = _claude_falso(tmp_path)
     env = dict(os.environ)
     for v in _VARS_A_LIMPAR:
         env.pop(v, None)
-    env["HARNESS_MEMORIA_NARRANDO"] = "1"
+    env["HARNESS_MEMORIA_NARRANDO"] = narrador
     env["PATH"] = str(binf) + os.pathsep + env["PATH"]
     tr = _transcript(tmp_path, [str(projeto / "scripts" / "checar.py")], [])
 

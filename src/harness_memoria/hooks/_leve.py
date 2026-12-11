@@ -77,6 +77,66 @@ def gate_barato() -> bool | None:
     return None
 
 
+#: Rastros de que o repositório JÁ usou o harness. Avaliação prática de 2026-12-10, burla 1:
+#: `mv .claude/harness.json x` desligava memória, piso e guardas universais, e NADA avisava —
+#: os hooks saíam em 21-29 ms com saída vazia. O gate continua sendo o arquivo; o que muda é
+#: que a ausência dele, num repositório que tem o conteúdo do harness, deixa de ser muda.
+_RASTROS_DO_HARNESS = (("docs", "diario"), ("docs", "adr", "README.md"))
+
+AVISO_HARNESS_DESLIGADO = (
+    "harness-memoria: este repositório tem `{rastro}` mas não tem `.claude/harness.json` — o "
+    "harness está DESLIGADO aqui: nada da memória (diário, ADRs) é reinjetado e as guardas "
+    "(`.env`, `--no-verify`, `git add --force`) não valem. Se o arquivo sumiu sem um ADR que "
+    "decida desligar, restaure-o (`git checkout -- .claude/harness.json`); se o projeto nunca "
+    "adotou o harness, `/harness-init` liga. Avise a pessoa."
+)
+
+
+def raiz_barata() -> str | None:
+    """A raiz que `gate_barato` decidiu, pelo mesmo critério (o primeiro com `CLAUDE.md`)."""
+    try:
+        candidatos = (os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd())
+    except OSError:
+        return None
+    for candidato in candidatos:
+        if candidato and os.path.exists(os.path.join(candidato, "CLAUDE.md")):
+            return candidato
+    return None
+
+
+def aviso_de_harness_desligado(raiz: str | None) -> str:
+    """O aviso quando `raiz` tem rastro do harness e não tem o gate; senão `""`.
+
+    Dois `os.path.exists` a mais, só no `SessionStart` (uma vez por sessão): nenhum import.
+    """
+    if not raiz or os.path.exists(os.path.join(raiz, ".claude", NOME_CONFIG)):
+        return ""
+    for partes in _RASTROS_DO_HARNESS:
+        if os.path.exists(os.path.join(raiz, *partes)):
+            return AVISO_HARNESS_DESLIGADO.format(rastro="/".join(partes))
+    return ""
+
+
+def sair_avisando_se_desligado() -> None:
+    """`sair_sem_fazer_nada` do `SessionStart`: imprime o aviso de gate ausente, se houver.
+
+    Só no `SessionStart` — o `SubagentStart` usa o mesmo script e receberia o aviso a cada
+    Task. O nome do evento vem do stdin cru, sem `json` (15,6 ms): basta procurar a string.
+    """
+    bruto = ""
+    try:
+        if sys.stdin is not None and not sys.stdin.isatty():
+            buffer = getattr(sys.stdin, "buffer", None)
+            bruto = buffer.read().decode("utf-8", "replace") if buffer else sys.stdin.read()
+    except (OSError, ValueError):
+        pass
+    aviso = aviso_de_harness_desligado(raiz_barata())
+    if aviso and '"SubagentStart"' not in bruto:
+        forcar_utf8()
+        print(aviso)
+    sys.exit(0)
+
+
 def sair_sem_fazer_nada(aviso: str = "") -> None:
     """Sai com 0 depois de **drenar** o stdin. Não volta.
 

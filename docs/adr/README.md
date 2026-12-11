@@ -28,6 +28,10 @@ tabela — então uma tabela desatualizada não engana o agente, mas reprova o b
 | [0013](0013-avisar-no-pedido-o-beco-que-ele-toca.md) | Avisar, no envio do pedido, o beco que ele parece tocar, e mandar chamar o consultor | proposed    |
 | [0014](0014-um-interpretador-por-chamada-de-ferramenta.md) | Rodar um só interpretador por chamada de ferramenta: reafirmação no `guardar`, formatação no `Stop` | proposed    |
 | [0015](0015-hook-procura-o-python-e-auditoria-em-qualquer-stack.md) | Procurar o Python no próprio hook (`py`, `python3`, `python`) e auditar qualquer stack com `uvx` | proposed    |
+| [0016](0016-guardar-o-gate-e-as-rotas-do-env-leitura-fica-com-a-plataforma.md) | Guardar o gate e as rotas alternativas do `.env`; a leitura fica com a política da plataforma | proposed    |
+| [0017](0017-auditoria-confere-o-historico-do-git.md) | Conferir imutabilidade de ADR e becos apagados contra o histórico do git | proposed    |
+| [0018](0018-rede-de-commit-instalada-pelo-init-com-auditor-fixado.md) | Instalar pelo `/harness-init` uma rede de commit com o auditor fixado num commit | proposed    |
+| [0019](0019-hooks-de-sessao-veem-o-shell-e-o-resultado.md) | Fazer os hooks de sessão verem a escrita por shell, o resultado da ferramenta e o narrador de verdade | proposed    |
 
 ## Status
 
@@ -52,12 +56,13 @@ Supersessão é **bidirecional**: o novo declara `substitui:`, o antigo declara
      o mesmo peso. A auditoria verifica. -->
 
 - **Harness (auto-hospedagem):** 0001
-- **Hooks de sessão:** 0002, 0004, 0006, 0008, 0009, 0010, 0012, 0013
+- **Hooks de sessão:** 0002, 0004, 0006, 0008, 0009, 0010, 0012, 0013, 0019
 - **Reafirmação:** 0003 (superada → 0014), 0014
-- **Auditoria:** 0005
+- **Auditoria:** 0005, 0017, 0018
 - **Sensores (verificação no loop):** 0007, 0014
 - **Agentes do plugin:** 0011, 0012, 0013
-- **Portabilidade (máquina e stack):** 0015
+- **Portabilidade (máquina e stack):** 0015, 0018
+- **Guardas:** 0016
 
 ## Regras
 

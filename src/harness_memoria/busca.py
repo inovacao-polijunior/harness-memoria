@@ -4,8 +4,10 @@ Serve ao aviso do `UserPromptSubmit`: dado o pedido do humano, qual beco ele par
 se a semelhança é forte o bastante para avisar. Só biblioteca padrão, como todo `src/`.
 
 As constantes vieram de um protótipo medido antes do ADR, sobre os 340 becos de um consumidor
-real e 121 pedidos reais de três projetos (ADR-0013, "Medição que sustenta a regra"). Mudar
-uma delas é mudar a regra do ADR: meça de novo antes.
+real e 121 pedidos reais de três projetos (ADR-0013, "Medição que sustenta a regra"), e o
+limiar proporcional e o termo raro, de uma segunda medição em diários de 15 a 74 becos
+(ADR-0013, "Medição de 2026-12-10"). Mudar uma delas é mudar a regra do ADR: meça de novo
+antes.
 """
 
 from __future__ import annotations
@@ -29,6 +31,26 @@ RADICAL = 4
 #: certo e 9 de 121 pedidos reais disparariam. Com 1,5×, 5 de 6 e 5 de 121.
 PONTUACAO_MINIMA = 12.0
 RAZAO_MINIMA = 1.3
+
+#: O tamanho do corpus em que `PONTUACAO_MINIMA` foi medida. A pontuação do BM25 cresce com
+#: o idf, que cresce com log(n): num diário de 15 becos, uma quase cópia do beco pontuava
+#: 5,7-7,1 e nunca chegava a 12 (avaliação prática de 2026-12-10: zero disparos em 22
+#: sondagens, nem com "Celery com Redis", cópia literal de um beco). O limiar passa a ser
+#: proporcional ao idf de um termo único no corpus (`limiar`), e é 12 a partir daqui.
+CORPUS_DA_CALIBRACAO = 340
+
+#: A regra do termo raro (ADR-0013, emenda de 2026-12-10): o pedido cita uma palavra INTEIRA
+#: (não o radical) de pelo menos `TAMANHO_DO_TERMO_RARO` letras que aparece na ABORDAGEM do 1º
+#: colocado (o texto antes de "→") e em no máximo `DF_DO_TERMO_RARO` becos. É o "usa twilio"
+#: do beco "Twilio como provedor…": nome próprio de ferramenta que o radical de 4 letras e o
+#: idf de um corpus pequeno não separam. Só abaixo de `CORPUS_DA_CALIBRACAO`, onde a regra
+#: medida não alcança; com 5 letras, "lista" disparava contra "mandar lista de horários".
+TAMANHO_DO_TERMO_RARO = 6
+DF_DO_TERMO_RARO = 2
+#: Na regra do termo raro a pontuação mínima é a metade do `limiar` e a razão é mais baixa:
+#: o termo raro já é o desempate. Abaixo de 1,15× os dois primeiros são empate de verdade
+#: (dois becos diferentes sobre o mesmo assunto) e o silêncio continua.
+RAZAO_MINIMA_DO_TERMO_RARO = 1.15
 
 #: Dois becos com pelo menos esta fração de termos em comum (Jaccard dos conjuntos) são a
 #: mesma lição registrada outra vez. A razão da regra não é medida contra a cópia: na revisão
@@ -78,11 +100,50 @@ def termos(texto: str) -> list[str]:
     return saida
 
 
-def passa(primeiro: float, segundo: float) -> bool:
+def _idf_de_termo_unico(n: int) -> float:
+    return math.log(1 + (n - 0.5) / 1.5)
+
+
+def limiar(n: int) -> float:
+    """`PONTUACAO_MINIMA` escalada pelo idf de um termo que só um de `n` becos tem.
+
+    Igual a 12 em `CORPUS_DA_CALIBRACAO` becos ou mais; 5,2 com 15 becos, 8,2 com 60.
+    """
+    if n >= CORPUS_DA_CALIBRACAO:
+        return PONTUACAO_MINIMA
+    return (
+        PONTUACAO_MINIMA
+        * _idf_de_termo_unico(max(n, 1))
+        / _idf_de_termo_unico(CORPUS_DA_CALIBRACAO)
+    )
+
+
+def passa(primeiro: float, segundo: float, n: int = CORPUS_DA_CALIBRACAO) -> bool:
     """A regra do ADR-0013. Com o 2º zerado, a razão não se aplica e só a pontuação decide."""
-    if primeiro < PONTUACAO_MINIMA:
+    if primeiro < limiar(n):
         return False
     return segundo == 0 or primeiro / segundo >= RAZAO_MINIMA
+
+
+def palavras_inteiras(texto: str) -> set[str]:
+    """As palavras de `texto` sem acento, sem as vazias e com `TAMANHO_DO_TERMO_RARO`+ letras."""
+    texto = unicodedata.normalize("NFKD", texto[:MAX_CHARS_DA_CONSULTA].lower())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return {
+        p
+        for p in _PALAVRA.findall(texto)
+        if len(p) >= TAMANHO_DO_TERMO_RARO and p not in PALAVRAS_VAZIAS and not p.isdigit()
+    }
+
+
+def _termo_raro(documentos: list[str], topo: int, consulta: str) -> bool:
+    """O pedido cita, por inteiro, uma palavra rara da ABORDAGEM do 1º colocado?"""
+    abordagem = documentos[topo].split("→")[0]
+    candidatas = palavras_inteiras(consulta) & palavras_inteiras(abordagem)
+    if not candidatas:
+        return False
+    df = Counter(p for d in documentos for p in palavras_inteiras(d) & candidatas)
+    return any(df[p] <= DF_DO_TERMO_RARO for p in candidatas)
 
 
 def _pontuar(documentos: list[list[str]], consulta: list[str]) -> list[float]:
@@ -130,6 +191,14 @@ def melhor(documentos: list[str], consulta: str) -> tuple[int, float, float] | N
     }
     primeiro = pontos[topo]
     segundo = next((pontos[i] for i in ordem[1:] if i not in copias), 0.0)
-    if not passa(primeiro, segundo):
+    n = len(documentos)
+    razao = primeiro / segundo if segundo else math.inf
+    dispara = passa(primeiro, segundo, n) or (
+        n < CORPUS_DA_CALIBRACAO
+        and primeiro >= limiar(n) / 2
+        and razao >= RAZAO_MINIMA_DO_TERMO_RARO
+        and _termo_raro(documentos, topo, consulta)
+    )
+    if not dispara:
         return None
-    return min({topo} | copias), primeiro, (primeiro / segundo if segundo else math.inf)
+    return min({topo} | copias), primeiro, razao

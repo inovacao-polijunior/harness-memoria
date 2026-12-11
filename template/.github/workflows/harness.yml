@@ -1,0 +1,29 @@
+# Rede de commit do harness-memoria (ADR-0018): sem este job a auditoria é opcional na
+# prática — nada impede um commit que apaga um beco, reescreve um ADR aceito ou desliga o
+# harness. A versão do auditor está fixada em `.githooks/harness-auditar`.
+name: harness
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  auditar:
+    name: Auditoria da documentação (harness-memoria)
+    runs-on: ubuntu-latest
+    steps:
+      # Histórico inteiro: a auditoria compara ADR aceito e becos com o git (ADR-0017 do
+      # harness); num clone raso esses cheques ficam calados.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v9.0.0
+      - name: Auditar documentação e fronteiras
+        run: sh .githooks/harness-auditar
+        env:
+          # PR: a base do PR. Push na main: o commit de antes do push — `origin/main` ali é o
+          # próprio HEAD, e a imutabilidade de ADR e os becos apagados nunca reprovavam
+          # (revisão do PR #19). Branch nova ou force-push sem o commit antigo: a base não
+          # resolve, cai no HEAD e o cheque de histórico fica calado.
+          HARNESS_AUDITAR_BASE: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref) }}

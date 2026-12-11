@@ -122,3 +122,14 @@ def escrever_config(raiz: Path, dados: dict) -> Path:
 @pytest.fixture
 def entrada_de_diario():
     return _entrada
+
+
+@pytest.fixture
+def narrador():
+    """Nonce de um narrador de verdade (`_comum.abrir_narrador`): desde 2026-12-10 o valor
+    "1" em `HARNESS_MEMORIA_NARRANDO` não desliga mais nada."""
+    from harness_memoria.hooks import _comum as C
+
+    nonce = C.abrir_narrador()
+    yield nonce
+    C.fechar_narrador(nonce)

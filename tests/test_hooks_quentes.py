@@ -574,7 +574,10 @@ def test_escrita_de_env_por_shell_bloqueia(comando: str):
         "grep KEY .env",
         "cat .env | grep KEY && echo ok > log.txt",
         "echo ok > log.txt",
+        # `rm .env` saiu desta lista em 2026-12-10 e voltou na revisão do PR #19: apagar o
+        # segredo (ou `git rm --cached` dele) corrige um vazamento, não o causa (ADR-0016).
         "rm .env",
+        "git rm --cached .env",
         'echo "veja .env para detalhes" > README.md',
         'printf "copie .env.example para .env" >> docs/setup.md',
     ],
@@ -909,12 +912,12 @@ def test_guardar_junta_adr_do_caminho_e_reafirmacao_num_unico_json(projeto: Path
     assert "Reafirmação automática" in texto
 
 
-def test_guardar_nao_reafirma_no_narrador(projeto: Path):
+def test_guardar_nao_reafirma_no_narrador(projeto: Path, narrador: str):
     escrever_config(projeto, {"reafirmacao": {"intervalo_escritas": 1}})
     r = _rodar(
         HOOKS / "guardar.py",
         _pre(projeto, "s-narr", file_path=str(projeto / "README.md")),
         projeto,
-        env_extra={"HARNESS_MEMORIA_NARRANDO": "1"},
+        env_extra={"HARNESS_MEMORIA_NARRANDO": narrador},
     )
     assert "Reafirmação" not in _contexto(r)

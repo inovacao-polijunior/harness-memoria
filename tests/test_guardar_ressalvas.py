@@ -14,9 +14,10 @@ ressalvas.
     ARQUIVO — o próprio arquivo listado passa a bloquear. Sem cheque no auditor
     (`auditar_guardas`, fora deste arquivo — ver `precisa_de_outros`), este teste fixa o
     comportamento ATUAL para ele não regredir de novo em silêncio.
-(c) Assimetria de mensagem: `cat .env > backup.txt` é liberado (correto, o alvo do
-    redirecionamento é `backup.txt`) mas `cp .env backup.txt` bloqueava com `MOTIVO_ENV`
-    ("edite `.env.example`"), remédio que não tem relação com quem está copiando.
+(c) Assimetria de mensagem: `cp .env backup.txt` bloqueava com `MOTIVO_ENV` ("edite
+    `.env.example`"), remédio que não tem relação com quem está copiando. (`cat .env >
+    backup.txt` era liberado; desde a avaliação prática de 2026-12-10 é negado como
+    exfiltração, com motivo próprio.)
 """
 
 from __future__ import annotations
@@ -84,10 +85,14 @@ def test_permitido_em_apontando_para_arquivo_bloqueia_o_proprio_arquivo():
 # --------------------------------------------------------------------------- #
 
 
-def test_cat_env_redirecionado_continua_liberado():
-    """Controle: o lado que já estava certo (alvo do redirecionamento é o que vem depois
-    do último `>`) não pode regredir com o conserto do lado `cp`/`mv`."""
-    assert avaliar("Bash", {"command": "cat .env > backup.txt"}, _G) is None
+def test_cat_env_redirecionado_bloqueia_como_exfiltracao():
+    """Era o controle "liberado de propósito" (o alvo do redirecionamento é `backup.txt`).
+    A avaliação prática de 2026-12-10 mostrou que é exatamente o dano de `cp .env
+    backup.txt`: o segredo sai do caminho ignorado. Bloqueia, com motivo de exfiltração —
+    não o de edição, porque quem roda isso não está editando o `.env`."""
+    motivo = avaliar("Bash", {"command": "cat .env > backup.txt"}, _G)
+    assert motivo is not None
+    assert "backup.txt" in motivo and ".env.example" not in motivo, motivo
 
 
 def test_cp_env_para_backup_bloqueia_com_motivo_proprio_de_copia():

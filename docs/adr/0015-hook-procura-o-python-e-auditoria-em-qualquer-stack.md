@@ -1,6 +1,7 @@
 ---
 status: proposed
 data: 2026-12-10
+emendado-por: [ADR-0018]
 ---
 
 # ADR-0015 — Procurar o Python no próprio hook (`py`, `python3`, `python`) e auditar qualquer stack com `uvx`

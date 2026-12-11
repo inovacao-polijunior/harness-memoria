@@ -67,6 +67,10 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
    diário. Regras que valem aqui:
    - Máximo ~25 linhas. Se precisar de mais, o conteúdo é ADR — crie com `/novo-adr` e
      cite o ID.
+   - **A entrada tem de caber no arquivo.** Se as linhas do arquivo do mês mais as da entrada
+     passarem de `diario.teto_linhas` (400 por padrão), escreva no próximo sufixo
+     (`AAAA-MMb.md`, com o cabeçalho do mês), como o hook faz — passar do teto deixa a
+     auditoria vermelha sem correção possível, porque o diário é append-only.
    - **Append-only, no FIM do arquivo.** Nunca edite entrada anterior; se precisar
      corrigir, escreva nova entrada apontando para a antiga. A ordem cronológica é
      obrigatória e auditada: a reinjeção pega o último bloco `## AAAA-MM-DD` do arquivo,
@@ -76,6 +80,9 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
      colado na entrada anterior, em silêncio, e a auditoria reprova o arquivo.
    - Números, não adjetivos: "142 testes passando", não "testes ok".
    - **Sem segredo, sem token, sem dado pessoal.**
+   - **ADR pelo número, sem status:** `**ADRs:** ADR-0017`, não `ADR-0017 (proposed)`. O
+     status vive no frontmatter do ADR e muda; a entrada é append-only, e um "(proposed)"
+     escrito hoje vira mentira reinjetada em toda sessão depois do aceite.
 
 4. **Preencha "Tentativas descartadas" com honestidade**, uma linha por abordagem
    abandonada, exatamente nesta forma:
@@ -102,7 +109,7 @@ sendo ele o reinjetado. Escreva a entrada você mesmo.
 6. **Feche com a auditoria:**
 
    ```bash
-   uvx --from "git+https://github.com/inovacao-polijunior/harness-memoria" harness-auditar
+   sh .githooks/harness-auditar
    ```
 
    (Qualquer stack; os outros caminhos estão na skill `auditar-docs`.)
