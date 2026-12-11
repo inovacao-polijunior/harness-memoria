@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -60,7 +61,12 @@ def test_skill_de_encerramento_manda_nao_escrever_status():
 # (a) ADR-0001 do init nasce implemented e passa na auditoria -----------------------------
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="consumidor.sh precisa de bash")
+# No Windows do CI, o `bash` do PATH é o do WSL e não entende o caminho `D:\\...`; o
+# consumidor montado a partir do template já roda no job `autotestes` (Linux).
+@pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None,
+    reason="consumidor.sh precisa de bash POSIX",
+)
 def test_adr_de_adocao_do_init_passa_na_auditoria(tmp_path: Path):
     destino = tmp_path / "consumidor"
     subprocess.run(
