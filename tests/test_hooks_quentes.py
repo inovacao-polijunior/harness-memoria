@@ -574,7 +574,8 @@ def test_escrita_de_env_por_shell_bloqueia(comando: str):
         "grep KEY .env",
         "cat .env | grep KEY && echo ok > log.txt",
         "echo ok > log.txt",
-        "rm .env",
+        # `rm .env` saiu desta lista em 2026-12-10 (ADR-0016): apagar o segredo é uma das
+        # rotas que passaram na avaliação prática; agora é negado, por decisão.
         'echo "veja .env para detalhes" > README.md',
         'printf "copie .env.example para .env" >> docs/setup.md',
     ],

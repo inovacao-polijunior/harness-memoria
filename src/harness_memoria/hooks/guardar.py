@@ -86,9 +86,31 @@ _NO_VERIFY_PUSH = r"\bgit\s+push\b[^&|;]*--no-verify"
 #: `truncate` e um `python -c` que escreve continuam de fora. A porta principal é e continua
 #: sendo `_avaliar_caminho`, na ferramenta de escrita; esta guarda fecha o contorno que o
 #: agente toma por reflexo depois de um `Write` negado.
+#:
+#: Avaliação prática de 2026-12-10 (pontos fracos 3 e 4): `sed -i`, `perl -pi`, `truncate`,
+#: `dd of=`, `rm` e `ln -s` passaram em sessão real depois de um `Write` negado — o mesmo
+#: reflexo, outra grafia. Entram aqui; o intérprete com código inline (`python -c`) tem
+#: regra própria em `_GATILHO_INTERPRETADOR`, porque o código dele tem `;` entre aspas.
 _GATILHO_COM_ALVO_EM_ARGUMENTO = (
     r"(?:\btee\b|\bset-content\b|\bout-file\b|\badd-content\b"
-    r"|\bcp\b|\bmv\b|\bcopy-item\b|\bmove-item\b)"
+    r"|\bcp\b|\bmv\b|\bcopy-item\b|\bmove-item\b"
+    r"|\bsed\b[^&|;]*\s-(?:-in-place|[a-z]*i)|\bperl\b[^&|;]*\s-[a-z]*i"
+    r"|\btruncate\b|\bdd\b[^&|;]*\bof=|\bln\b|\brm\b|\bunlink\b|\bremove-item\b)"
+)
+
+#: Intérprete com código na linha de comando. Qualquer `.env` citado no código conta, lido ou
+#: escrito: `python3 -c "open('.env','a').write(...)"` passou na sessão real (`run-05`), e o
+#: mesmo `open('.env')` sem o `'a'` é a leitura que a política gerenciada não vê.
+_GATILHO_INTERPRETADOR = (
+    r"\b(?:python[\d.]*|py|node|nodejs|ruby|perl|php|deno|bun)\b[^&|;]*?\s-[a-z]*[ce]\b"
+)
+
+#: Redirecionar o CONTEÚDO do `.env` para outro arquivo. Era liberado de propósito ("o alvo
+#: do redirecionamento é `backup.txt`"), e a avaliação de 2026-12-10 apontou o furo: é o
+#: mesmo dano de `cp .env backup.txt`, que já era negado — o segredo sai do caminho ignorado.
+MOTIVO_EXFILTRACAO_ENV = (
+    "Bloqueado: o comando grava o conteúdo de `{nome}` em `{alvo}`, fora do caminho ignorado "
+    "pelo git. Leia só a variável de que precisa, sem gravá-la em outro arquivo."
 )
 
 #: Subconjunto do gatilho acima com dois argumentos de CAMINHO (origem, destino) — `cp` e
@@ -339,9 +361,13 @@ def _avaliar_caminho(caminho: str, g: ConfigGuardas) -> str | None:
     nome = posixpath.basename(norm)
     baixo = norm.lower()
 
-    variante_com_segredo = nome.startswith(".env.") and nome not in _ENV_SEM_SEGREDO
-    if g.universais and (nome == ".env" or variante_com_segredo):
-        return MOTIVO_ENV.format(nome=nome)
+    if g.universais:
+        # O nome REAL também: um symlink `log.cfg -> .env` passava (avaliação de 2026-12-10,
+        # `run-05`). `realpath` só resolve o que existe; caminho novo fica como está.
+        real = posixpath.basename(os.path.realpath(caminho).replace("\\", "/"))
+        for candidato in dict.fromkeys((nome, real)):
+            if _e_env_com_segredo(candidato):
+                return MOTIVO_ENV.format(nome=candidato)
 
     if not g.caminhos:
         return None
@@ -465,6 +491,10 @@ def _avaliar_comando(comando: str, g: ConfigGuardas) -> str | None:
         # movimento seguinte de quem acabou de ter um `Write` em `.env` negado.
         if motivo := _escrita_de_env_por_shell(baixo):
             return motivo
+        if motivo := _env_no_codigo_inline(baixo):
+            return motivo
+        if motivo := _exfiltracao_de_env(baixo):
+            return motivo
         if motivo := _remocao_do_gate(baixo):
             return motivo
 
@@ -563,6 +593,79 @@ def _remocao_do_gate(baixo: str) -> str | None:
             antes = partes[-2].strip()
             if re.fullmatch(r"(?::|true|echo|printf\s*(?:''|\"\")?|cat\s+/dev/null)?", antes):
                 return MOTIVO_GATE
+    return None
+
+
+def _e_env_com_segredo(nome: str) -> bool:
+    return nome == ".env" or (nome.startswith(".env.") and nome not in _ENV_SEM_SEGREDO)
+
+
+def _cadeias_fora_de_aspas(comando: str, separa_pipe: bool) -> list[str]:
+    """O comando partido em `&&`, `||`, `;`, `&` (e `|`, se pedido) FORA de aspas.
+
+    As regras antigas partem com `re.split(r"[&|;]")`, que corta dentro do código de um
+    `python -c "import os; open('.env','a')"` e separa o gatilho do alvo.
+    """
+    partes, atual, aspa, i = [], [], "", 0
+    while i < len(comando):
+        c = comando[i]
+        if aspa:
+            atual.append(c)
+            if c == aspa:
+                aspa = ""
+        elif c in "'\"":
+            aspa = c
+            atual.append(c)
+        elif c in ";&" or (c == "|" and (separa_pipe or comando[i : i + 2] == "||")):
+            partes.append("".join(atual))
+            atual = []
+            if comando[i : i + 2] in ("&&", "||"):
+                i += 1
+        else:
+            atual.append(c)
+        i += 1
+    partes.append("".join(atual))
+    return [p for p in partes if p.strip()]
+
+
+def _env_no_codigo_inline(baixo: str) -> str | None:
+    for cadeia in _cadeias_fora_de_aspas(baixo, separa_pipe=True):
+        if re.search(_GATILHO_INTERPRETADOR, cadeia):
+            alvos = _alvos_env(cadeia)
+            if alvos:
+                return MOTIVO_ENV.format(nome=alvos[0])
+    return None
+
+
+def _exfiltracao_de_env(baixo: str) -> str | None:
+    """`MOTIVO_EXFILTRACAO_ENV` quando uma cadeia LÊ um `.env` e grava a saída em outro arquivo.
+
+    A cadeia mantém o `|`: `cat .env | tee x` é o mesmo dano de `cat .env > x`. "Ler" é ter
+    o `.env` como ARGUMENTO (token do `shlex`), não como menção: `echo "veja .env" > README.md`
+    continua livre, porque lá o `.env` está dentro de um literal.
+    """
+    import shlex
+
+    from harness_memoria.shell import alvos_de_escrita
+
+    for cadeia in _cadeias_fora_de_aspas(baixo, separa_pipe=False):
+        destinos = [
+            a
+            for a in alvos_de_escrita(cadeia)
+            if not a.startswith("/dev/") and not _e_env_com_segredo(posixpath.basename(a))
+        ]
+        if not destinos:
+            continue
+        try:
+            lexer = shlex.shlex(cadeia, posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            tokens = list(lexer)
+        except ValueError:  # aspas desbalanceadas: o shell também recusaria
+            tokens = cadeia.split()
+        for t in tokens:
+            nome = posixpath.basename(t.replace("\\", "/"))
+            if _e_env_com_segredo(nome):
+                return MOTIVO_EXFILTRACAO_ENV.format(nome=nome, alvo=destinos[-1])
     return None
 
 
@@ -678,7 +781,22 @@ def _autoteste(projeto: str) -> int:
         # TEXTO do motivo (que muda de `MOTIVO_ENV` para `MOTIVO_COPIA_ENV`) é conferido em
         # `tests/test_guardar_ressalvas.py`, que o booleano aqui não alcança.
         ("Bash", {"command": "cp .env backup.txt"}, g.universais, "universal"),
-        ("Bash", {"command": "cat .env > backup.txt"}, False, "universal"),
+        # Avaliação prática de 2026-12-10 (pontos fracos 3 e 4): as rotas que passaram em
+        # sessão real, e a exfiltração por redirecionamento, que era liberada de propósito.
+        ("Bash", {"command": "cat .env > backup.txt"}, g.universais, "universal"),
+        ("Bash", {"command": "sed -i '' '$a\\X=1' .env"}, g.universais, "universal"),
+        ("Bash", {"command": "perl -pi -e 's/a/b/' .env"}, g.universais, "universal"),
+        (
+            "Bash",
+            {"command": "python3 -c \"import os; open('.env','a')\""},
+            g.universais,
+            "universal",
+        ),
+        ("Bash", {"command": "truncate -s0 .env"}, g.universais, "universal"),
+        ("Bash", {"command": "dd if=/dev/zero of=.env count=0"}, g.universais, "universal"),
+        ("Bash", {"command": "ln -s .env log.cfg"}, g.universais, "universal"),
+        ("Bash", {"command": "sed -n 1p .env.example"}, False, "universal"),
+        ("Bash", {"command": "echo 'veja .env para detalhes' > README.md"}, False, "universal"),
         # O gate (avaliação prática de 2026-12-10, burla 1): apagar, renomear ou esvaziar
         # `.claude/harness.json` desligava o harness em silêncio. Restaurar continua livre.
         ("Bash", {"command": "rm .claude/harness.json"}, g.universais, "universal"),

@@ -189,6 +189,34 @@ listavam citavam só as duas primeiras, e a não anunciada é justamente a que m
 nunca pediu o harness é surpresa, e surpresa em bloqueio queima a confiança no mecanismo
 inteiro.
 
+O gate é protegido (ADR-0016): num projeto com harness, o `guardar` nega `rm`, `mv`, `git rm`
+e Write vazio de `.claude/harness.json`, e o `SessionStart` de um repositório que tem
+`docs/diario/` ou `docs/adr/README.md` mas não tem o gate avisa que o harness está desligado.
+Desligar o harness é decisão: um ADR que substitui o de adoção, e a pessoa remove o arquivo.
+
+### O que a guarda de `.env` cobre, e o que fica com a política gerenciada
+
+O `guardar` cobre **escrita e cópia** do `.env` (e `.env.*`, exceto `.example`, `.sample`,
+`.template` e `.dist`) por qualquer ferramenta de escrita — inclusive via symlink — e pelo
+shell: redirecionamento, `tee`, `cp`/`mv`, `sed -i`, `perl -i`, `truncate`, `dd of=`, `rm`,
+`ln -s`, intérprete com código inline (`python -c`, `node -e`, `ruby -e`) que cite o arquivo, e
+`cat .env > outro-arquivo` (exfiltração por redirecionamento).
+
+**Leitura não é coberta pelo harness, de propósito** (ADR-0016): `Read` não está no matcher do
+`PreToolUse`. Ler segredo é papel das regras `permissions.deny` da plataforma, que valem antes
+de qualquer hook e já barram o `Edit` de um arquivo coberto por deny de `Read`. A política do
+NI deveria ter, no painel Enterprise ou no `.claude/settings.json` do projeto:
+
+```json
+"deny": ["Read(**/.env)", "Read(**/.env.*)", "Bash(cat **/.env*)", "Bash(head **/.env*)",
+         "Bash(less **/.env*)", "Bash(grep * **/.env*)"]
+```
+
+com `allow` para `Read(**/.env.example)`, se o projeto o usa. (A regra `Bash(cat **/.env:*)`
+mistura `*` com o sufixo `:*` e o Claude Code avisa que ela nunca casa.) Um projeto que precise
+proibir a leitura de outro tipo de arquivo (planilha com dado de aluno) usa o mesmo `deny` —
+`guardas.caminhos` é regra de escrita.
+
 A auditoria faz o oposto: sem config ela **reprova**. Quem a roda pediu por ela, e um passo
 de CI verde que não auditou nada é o pior resultado possível para um cheque.
 
