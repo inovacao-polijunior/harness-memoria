@@ -124,8 +124,10 @@ controles liberados no teste (`tests/test_env_rotas_alternativas.py`,
 **Ruins, e aceitas:** as exceções da exfiltração confiam no programa. Com `--env-file`, um
 programa que imprime variáveis por conta própria (um teste que despeja o ambiente ao falhar,
 um script que loga a configuração) grava o segredo no arquivo de saída; a guarda nega só os
-casos reconhecíveis na linha de comando (`env`, `printenv`, `set`, `export`, `config`, `$X`,
-`os.environ`, `process.env`). Substituição de comando (`$(…)`, crase, `<(…)`) tira qualquer
+casos reconhecíveis na linha de comando (`env`, `printenv`, `set`, `export`, `config`,
+`convert`, inclusive com caminho ou dentro de `sh -c`, `$X`, `os.environ`, `process.env`) —
+e nega também o `--env-file` com qualquer `$` no estágio (`pytest -k "$K"`), o falso positivo
+que essa checagem custa. Substituição de comando (`$(…)`, crase, `<(…)`) tira qualquer
 exceção do estágio. Um repositório que tem `docs/adr/README.md` e nunca adotou o harness recebe o
 aviso em toda sessão (uma linha; some com `/harness-init` ou removendo o rastro). A leitura do
 `.env` continua dependendo da política gerenciada, que está fora deste repositório e tem uma

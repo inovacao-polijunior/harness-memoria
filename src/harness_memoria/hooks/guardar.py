@@ -700,7 +700,19 @@ def _exfiltracao_de_env(baixo: str) -> str | None:
         if not destinos and not rede:
             continue
         for bruto, tokens in zip(brutos, estagios):
-            nome = _env_entregue(tokens, isenta=not re.search(_SUBSTITUICAO, bruto))
+            substituicao = re.search(_SUBSTITUICAO, bruto)
+            # Com substituição de comando, qualquer `.env` no texto do estágio conta, mesmo
+            # entre aspas: `ls "$(cat .env)" 2> x` chega ao shlex como um token só.
+            alvos = (
+                [
+                    n
+                    for n in re.findall(r"(?<![\w.-])(\.env(?:\.[\w-]+)?)(?![\w.-])", bruto)
+                    if _e_env_com_segredo(n)
+                ]
+                if substituicao
+                else []
+            )
+            nome = alvos[0] if alvos else _env_entregue(tokens, isenta=not substituicao)
             if nome:
                 return MOTIVO_EXFILTRACAO_ENV.format(
                     nome=nome, alvo=destinos[-1] if destinos else rede[0]
@@ -741,7 +753,10 @@ _SUBSTITUICAO = r"\$\(|`|<\(|>\("
 #: .env env > x`, `docker compose --env-file .env config > x` (o compose com os valores já
 #: interpolados) e `sh -c 'echo $API_KEY'` gravam o segredo. Com um destes no estágio, o
 #: `--env-file` deixa de ser exceção.
-_IMPRIMEM_O_AMBIENTE = frozenset({"env", "printenv", "set", "export", "declare", "config"})
+#: `convert` é o nome antigo do `compose config`.
+_IMPRIMEM_O_AMBIENTE = frozenset(
+    {"env", "printenv", "set", "export", "declare", "config", "convert"}
+)
 
 
 def _env_entregue(tokens: list[str], isenta: bool = True) -> str | None:
@@ -775,10 +790,15 @@ def _env_entregue(tokens: list[str], isenta: bool = True) -> str | None:
 
 def _imprime_o_ambiente(tokens: list[str]) -> bool:
     """O estágio tem um comando que imprime variáveis, ou expande uma (`$X`, `os.environ`)."""
-    return any(
-        t in _IMPRIMEM_O_AMBIENTE or "$" in t or "environ" in t or "process.env" in t
-        for t in tokens
-    )
+    for t in tokens:
+        if "$" in t or "environ" in t or "process.env" in t:
+            return True
+        # Palavra a palavra, pelo nome do programa: `/usr/bin/env`, e o `sh -c "env|sort"`
+        # que o shlex entrega como um token só.
+        for palavra in re.split(r"[\s|;&()]+", t):
+            if posixpath.basename(palavra.replace("\\", "/")) in _IMPRIMEM_O_AMBIENTE:
+                return True
+    return False
 
 
 def _alvos_env(trecho: str) -> list[str]:

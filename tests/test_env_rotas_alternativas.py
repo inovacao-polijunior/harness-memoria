@@ -194,6 +194,12 @@ def test_comando_que_nao_le_conteudo_do_env_para_arquivo_passa(comando: str):
         "docker run --env-file .env img env > o",
         "docker compose --env-file .env config > x",
         "uv run --env-file .env sh -c 'echo $API_KEY' > x",
+        # Quarta revisão: o nome com caminho, o nome antigo do `config`, o `sh -c` num token
+        # só, e a substituição entre aspas.
+        "uv run --env-file .env /usr/bin/env > x",
+        "docker compose --env-file .env convert > x",
+        'docker run --env-file .env img sh -c "env|sort" > x',
+        'ls "$(cat .env)" 2> x',
     ],
 )
 def test_leitor_de_conteudo_do_env_para_arquivo_ou_rede_e_negado(comando: str):
