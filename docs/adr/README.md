@@ -31,6 +31,7 @@ tabela — então uma tabela desatualizada não engana o agente, mas reprova o b
 | [0016](0016-guardar-o-gate-e-as-rotas-do-env-leitura-fica-com-a-plataforma.md) | Guardar o gate e as rotas alternativas do `.env`; a leitura fica com a política da plataforma | proposed    |
 | [0017](0017-auditoria-confere-o-historico-do-git.md) | Conferir imutabilidade de ADR e becos apagados contra o histórico do git | proposed    |
 | [0018](0018-rede-de-commit-instalada-pelo-init-com-auditor-fixado.md) | Instalar pelo `/harness-init` uma rede de commit com o auditor fixado num commit | proposed    |
+| [0019](0019-hooks-de-sessao-veem-o-shell-e-o-resultado.md) | Fazer os hooks de sessão verem a escrita por shell, o resultado da ferramenta e o narrador de verdade | proposed    |
 
 ## Status
 
@@ -55,7 +56,7 @@ Supersessão é **bidirecional**: o novo declara `substitui:`, o antigo declara
      o mesmo peso. A auditoria verifica. -->
 
 - **Harness (auto-hospedagem):** 0001
-- **Hooks de sessão:** 0002, 0004, 0006, 0008, 0009, 0010, 0012, 0013
+- **Hooks de sessão:** 0002, 0004, 0006, 0008, 0009, 0010, 0012, 0013, 0019
 - **Reafirmação:** 0003 (superada → 0014), 0014
 - **Auditoria:** 0005, 0017, 0018
 - **Sensores (verificação no loop):** 0007, 0014
