@@ -806,7 +806,9 @@ def _resumir_beco(item: str, teto: int) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def _achar_tool_uses(no, saida: list[dict], erros: list[dict] | None = None) -> None:
+def _achar_tool_uses(
+    no, saida: list[dict], erros: list[dict] | None = None, resultados: set | None = None
+) -> None:
     """Varre recursivamente qualquer estrutura procurando blocos de uso de ferramenta.
 
     O formato do transcript é interno e pode mudar entre versões do Claude Code: a
@@ -818,13 +820,16 @@ def _achar_tool_uses(no, saida: list[dict], erros: list[dict] | None = None) -> 
         tipo = no.get("type")
         if tipo == "tool_use" and isinstance(no.get("name"), str):
             saida.append({"nome": no["name"], "entrada": no.get("input") or {}, "id": no.get("id")})
-        elif tipo == "tool_result" and erros is not None and no.get("is_error") is True:
-            erros.append({"id": no.get("tool_use_id"), "texto": _texto_do_resultado(no)})
+        elif tipo == "tool_result":
+            if resultados is not None and isinstance(no.get("tool_use_id"), str):
+                resultados.add(no["tool_use_id"])
+            if erros is not None and no.get("is_error") is True:
+                erros.append({"id": no.get("tool_use_id"), "texto": _texto_do_resultado(no)})
         for v in no.values():
-            _achar_tool_uses(v, saida, erros)
+            _achar_tool_uses(v, saida, erros, resultados)
     elif isinstance(no, list):
         for v in no:
-            _achar_tool_uses(v, saida, erros)
+            _achar_tool_uses(v, saida, erros, resultados)
 
 
 def _texto_do_resultado(bloco: dict) -> str:
@@ -976,9 +981,15 @@ def fatos_do_transcript(caminho: str | None) -> dict:
         return fatos
 
     textos: list[str] = []
-    vistos: set[str] = set()
     usos_por_id: dict[str, dict] = {}
     erros: list[dict] = []
+    resultados: set[str] = set()
+    #: `(caminho, id do tool_use)` na ordem em que apareceram. A escrita só conta DEPOIS,
+    #: quando se sabe se o `tool_result` dela veio sem erro: avaliação prática de
+    #: 2026-12-10, o piso listou `.env` em "O que foi feito" com o `Edit` NEGADO pela
+    #: plataforma.
+    escritas: list[tuple[str, str | None]] = []
+    escritas_shell: list[tuple[str, str | None]] = []
     try:
         with p.open(encoding="utf-8", errors="replace") as f:
             for linha in f:
@@ -991,7 +1002,7 @@ def fatos_do_transcript(caminho: str | None) -> dict:
                     continue
 
                 usos: list[dict] = []
-                _achar_tool_uses(obj, usos, erros)
+                _achar_tool_uses(obj, usos, erros, resultados)
                 for uso in usos:
                     if isinstance(uso.get("id"), str):
                         usos_por_id[uso["id"]] = uso
@@ -1002,17 +1013,14 @@ def fatos_do_transcript(caminho: str | None) -> dict:
                         continue
                     if nome in FERRAMENTAS_DE_ESCRITA:
                         fp = entrada.get("file_path") or entrada.get("notebook_path")
-                        if isinstance(fp, str) and fp not in vistos:
-                            vistos.add(fp)
-                            fatos["arquivos_escritos"].append(fp)
+                        if isinstance(fp, str):
+                            escritas.append((fp, uso.get("id")))
                     elif nome in ("Bash", "PowerShell"):
                         cmd = entrada.get("command")
                         if isinstance(cmd, str) and cmd.strip():
                             linha1 = cmd.strip().splitlines()[0]
                             fatos["comandos"].append(mascarar_segredos(linha1)[:200])
-                            for alvo in alvos_de_escrita(cmd):
-                                if alvo not in fatos["arquivos_escritos_por_shell"]:
-                                    fatos["arquivos_escritos_por_shell"].append(alvo)
+                            escritas_shell += [(a, uso.get("id")) for a in alvos_de_escrita(cmd)]
 
                 papel = obj.get("role") or (obj.get("message") or {}).get("role") or obj.get("type")
                 texto = mascarar_segredos(_texto_de(obj))
@@ -1025,6 +1033,24 @@ def fatos_do_transcript(caminho: str | None) -> dict:
     except OSError as e:
         fatos["erro_parse"] = f"falha ao ler transcript: {e}"
         return fatos
+
+    # Com `id` e um transcript que traz resultados, só conta o que teve `tool_result` sem erro.
+    # Sem `id`, ou num transcript sem nenhum `tool_result` (formato que mudou), a escrita conta
+    # se não houver erro registrado para ela: não há como parear, e perder o registro é pior
+    # que registrá-lo a mais.
+    com_erro = {e["id"] for e in erros if isinstance(e.get("id"), str)}
+
+    def concluida(id_: str | None) -> bool:
+        if not isinstance(id_, str):
+            return True
+        if id_ in com_erro:
+            return False
+        return id_ in resultados or not resultados
+
+    fatos["arquivos_escritos"] = list(dict.fromkeys(fp for fp, i in escritas if concluida(i)))
+    fatos["arquivos_escritos_por_shell"] = list(
+        dict.fromkeys(a for a, i in escritas_shell if concluida(i))
+    )
 
     pareados: set[str] = set()
     for erro in erros:
@@ -1080,9 +1106,13 @@ def fatos_do_git(raiz: Path) -> dict:
             return ""
 
     tem_head = bool(rodar(["rev-parse", "--verify", "HEAD"]))
+    status = rodar(["status", "--porcelain"])
     return {
         "branch": rodar(["rev-parse", "--abbrev-ref", "HEAD"]) or "(sem commit)",
-        "status": rodar(["status", "--porcelain"])[:4000],
+        "status": status[:4000],
+        # Arquivo novo não aparece no `git diff --stat`: sem isto, a sessão que só CRIA
+        # arquivo (por shell) era "sem mudança de estado" (avaliação de 2026-12-10, `run-06`).
+        "nao_rastreados": [ln[3:] for ln in status.splitlines() if ln.startswith("?? ")][:200],
         "diffstat": rodar(["diff", "--stat", "HEAD"])[:2000] if tem_head else "",
         "ultimo_commit": rodar(["log", "-1", "--oneline"]) if tem_head else "",
     }

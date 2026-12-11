@@ -270,6 +270,11 @@ def main(argv: list[str] | None = None) -> int:
             f"[{ROTULO}] a sessão já registrou {ja.name} à mão — piso dispensado", file=sys.stderr
         )
         return 0
+    # Escrita por shell DENTRO do projeto é escrita da sessão: a que só criou arquivo novo
+    # por `cat >` era "sem mudança de estado" (avaliação prática de 2026-12-10, `run-06`).
+    for alvo in pelo_shell:
+        if _dentro(alvo, raiz) and alvo not in fatos["arquivos_escritos"]:
+            fatos["arquivos_escritos"].append(alvo)
 
     # O diário registra RESULTADO, não presença (regra 6 do README do diário) — e o
     # RESULTADO tem de ser DESTA sessão. Ver `_motivo_para_nao_registrar`.
@@ -432,6 +437,42 @@ def _ja_registrada(escritos: list[str], pasta_diario: Path) -> Path | None:
     return None
 
 
+def _dentro(caminho: str, raiz: Path) -> bool:
+    try:
+        Path(os.path.realpath(caminho)).relative_to(Path(os.path.realpath(raiz)))
+    except ValueError:
+        return False
+    return True
+
+
+def _nao_rastreados(raiz: Path) -> str:
+    """Arquivos novos (fora do índice e do `.gitignore`), com tamanho e mtime. Nunca lança.
+
+    Entram na impressão porque o `git diff HEAD` não os vê: sem isto, a sessão que só cria
+    arquivo tinha a mesma impressão da anterior e não era registrada.
+    """
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(raiz), "ls-files", "--others", "--exclude-standard", "-z"],
+            capture_output=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if r.returncode != 0:
+        return ""
+    linhas = []
+    for nome in r.stdout.decode("utf-8", "replace").split("\0")[:500]:
+        if not nome:
+            continue
+        try:
+            st = (raiz / nome).stat()
+            linhas.append(f"{nome}\t{st.st_size}\t{st.st_mtime_ns}")
+        except OSError:
+            linhas.append(nome)
+    return "\n".join(linhas)
+
+
 def _marca_anterior(raiz: Path) -> str | None:
     """O `git diff --stat` com que a sessão anterior deste projeto terminou, ou `None`.
 
@@ -501,6 +542,7 @@ def _impressao_do_diff(raiz: Path, stat: str | None = None) -> str:
         bruto = (r.stdout or "") if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         bruto = ""
+    bruto += "\n\0nao-rastreados\n" + _nao_rastreados(raiz)
     h = hashlib.sha256(bruto.encode("utf-8", "replace")).hexdigest()[:16]
     texto = _diffstat_agora(raiz) if stat is None else stat
     return f"{_PREFIXO_IMPRESSAO}{h}\n{texto}"
@@ -600,7 +642,7 @@ def _motivo_para_nao_registrar(
     """
     if fatos["arquivos_escritos"]:
         return None
-    if not git["diffstat"]:
+    if not git["diffstat"] and not git.get("nao_rastreados"):
         # Comando isolado deixou de qualificar: um `ls` num repo limpo é presença, não
         # resultado, e o diário é append-only — entrada sobre presença não se apaga depois.
         return "sessão sem mudança de estado — nada a registrar"
