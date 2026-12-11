@@ -29,6 +29,7 @@ tabela — então uma tabela desatualizada não engana o agente, mas reprova o b
 | [0014](0014-um-interpretador-por-chamada-de-ferramenta.md) | Rodar um só interpretador por chamada de ferramenta: reafirmação no `guardar`, formatação no `Stop` | proposed    |
 | [0015](0015-hook-procura-o-python-e-auditoria-em-qualquer-stack.md) | Procurar o Python no próprio hook (`py`, `python3`, `python`) e auditar qualquer stack com `uvx` | proposed    |
 | [0016](0016-guardar-o-gate-e-as-rotas-do-env-leitura-fica-com-a-plataforma.md) | Guardar o gate e as rotas alternativas do `.env`; a leitura fica com a política da plataforma | proposed    |
+| [0017](0017-auditoria-confere-o-historico-do-git.md) | Conferir imutabilidade de ADR e becos apagados contra o histórico do git | proposed    |
 
 ## Status
 
@@ -55,7 +56,7 @@ Supersessão é **bidirecional**: o novo declara `substitui:`, o antigo declara
 - **Harness (auto-hospedagem):** 0001
 - **Hooks de sessão:** 0002, 0004, 0006, 0008, 0009, 0010, 0012, 0013
 - **Reafirmação:** 0003 (superada → 0014), 0014
-- **Auditoria:** 0005
+- **Auditoria:** 0005, 0017
 - **Sensores (verificação no loop):** 0007, 0014
 - **Agentes do plugin:** 0011, 0012, 0013
 - **Portabilidade (máquina e stack):** 0015

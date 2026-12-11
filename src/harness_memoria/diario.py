@@ -687,40 +687,49 @@ def becos_com_origem(pasta: Path) -> list[Beco]:
             texto = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        inicios = [m.start() for m in _FRONTEIRA_ENTRADA.finditer(texto)]
-        # entradas vêm em ordem cronológica no arquivo; queremos a mais recente antes
-        for i in reversed(range(len(inicios))):
-            fim = inicios[i + 1] if i + 1 < len(inicios) else len(texto)
-            bloco = texto[inicios[i] : fim]
-            achou_data = _DATA_DA_ENTRADA.match(bloco)
-            data = achou_data.group(1) if achou_data else ""
-            secao = _SECAO_DE_BECOS.search(bloco)
-            if not secao:
+        for data, absoluto, item in becos_do_texto(texto):
+            # A chave é o item INTEIRO. Era `item.lower()[:60]`, e a grafia legada, que o
+            # corpus existente tem (`- {abordagem} → falhou porque {razão}. **Não
+            # repetir.**`), põe a abordagem primeiro: quem escreve repete a frase de
+            # abertura e diverge no fim, onde mora a lição. Medido: 100 becos distintos
+            # sobre 7 subsistemas colapsavam em 7 (93% de perda) e um corpus de 2.160 becos
+            # todos distintos sobrevivia 175 (91,9%) — sem truncamento envolvido, os itens
+            # medem 207 ch contra o teto de 240. E como `total` é contado PÓS-dedup, o bloco
+            # anunciava "7 de 7" e o rodapé "os outros 0": o aviso de corte mentia na mesma
+            # taxa do corte.
+            chave = item.lower()
+            if chave in vistos:
                 continue
-            corpo = secao.group(1)
-            tracos = [m.start() for m in re.finditer(r"^- ", corpo, flags=re.MULTILINE)]
-            for j, ini in enumerate(tracos):
-                cru = corpo[ini + 2 : tracos[j + 1] if j + 1 < len(tracos) else len(corpo)]
-                item = " ".join(cru.split())
-                if not item:
-                    continue
-                # A chave é o item INTEIRO. Era `item.lower()[:60]`, e a grafia legada, que
-                # o corpus existente tem (`- {abordagem} → falhou porque {razão}. **Não
-                # repetir.**`), põe a abordagem primeiro: quem escreve repete a frase de
-                # abertura e diverge no fim, onde mora a lição. Medido: 100 becos distintos
-                # sobre 7 subsistemas colapsavam em 7 (93% de perda) e um corpus de 2.160 becos
-                # todos distintos sobrevivia 175 (91,9%) — sem truncamento envolvido, os
-                # itens medem 207 ch contra o teto de 240. E como `total` é contado
-                # PÓS-dedup, o bloco anunciava "7 de 7" e o rodapé "os outros 0": o aviso
-                # de corte mentia na mesma taxa do corte.
-                chave = item.lower()
-                if chave in vistos:
-                    continue
-                vistos.add(chave)
-                absoluto = inicios[i] + secao.start(1) + ini
-                linha = texto.count("\n", 0, absoluto) + 1
-                becos.append(Beco(arquivo=p, linha=linha, data=data, texto=item))
+            vistos.add(chave)
+            linha = texto.count("\n", 0, absoluto) + 1
+            becos.append(Beco(arquivo=p, linha=linha, data=data, texto=item))
     return becos
+
+
+def becos_do_texto(texto: str) -> Iterator[tuple[str, int, str]]:
+    """`(data, posição, item)` de cada beco de UM arquivo do diário, sem deduplicar.
+
+    Entradas do fim para o começo, itens na ordem da seção. É o parser que
+    `becos_com_origem` usa, exposto para a auditoria comparar o diário com o de outro
+    commit (`auditar_becos_apagados`) sem um segundo parser do mesmo formato.
+    """
+    inicios = [m.start() for m in _FRONTEIRA_ENTRADA.finditer(texto)]
+    # entradas vêm em ordem cronológica no arquivo; queremos a mais recente antes
+    for i in reversed(range(len(inicios))):
+        fim = inicios[i + 1] if i + 1 < len(inicios) else len(texto)
+        bloco = texto[inicios[i] : fim]
+        achou_data = _DATA_DA_ENTRADA.match(bloco)
+        data = achou_data.group(1) if achou_data else ""
+        secao = _SECAO_DE_BECOS.search(bloco)
+        if not secao:
+            continue
+        corpo = secao.group(1)
+        tracos = [m.start() for m in re.finditer(r"^- ", corpo, flags=re.MULTILINE)]
+        for j, ini in enumerate(tracos):
+            cru = corpo[ini + 2 : tracos[j + 1] if j + 1 < len(tracos) else len(corpo)]
+            item = " ".join(cru.split())
+            if item:
+                yield data, inicios[i] + secao.start(1) + ini, item
 
 
 def becos_sem_saida(pasta: Path, cfg: ConfigDiario) -> tuple[list[str], int]:

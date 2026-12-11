@@ -49,6 +49,6 @@ desde `docs/adr/0001-auto-hospedagem.md`.
 | `src/harness_memoria/sensores.py`            | 0007, 0014                   |
 | `src/harness_memoria/adr.py`                 | 0009, 0010                   |
 | `src/harness_memoria/diario.py`              | 0002, 0005, 0006, 0007, 0008, 0013 |
-| `src/harness_memoria/auditar/`               | 0005, 0007, 0009, 0010       |
+| `src/harness_memoria/auditar/`               | 0005, 0007, 0009, 0010, 0017 |
 | `pyproject.toml`                             | 0015                         |
 | `skills/`                                    | 0015                         |

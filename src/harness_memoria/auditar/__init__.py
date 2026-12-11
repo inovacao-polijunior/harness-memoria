@@ -55,6 +55,7 @@ from ..diario import (
     planejar_rotacao,
     remediacao_do_teto,
 )
+from .historico import auditar_becos_apagados, auditar_imutabilidade_de_adr
 
 #: Uma citação a ADR morto é legítima quando a vizinhança diz que houve substituição.
 #: É o que separa "siga a ADR-0007" de "a ADR-0023 substituiu a ADR-0007".
@@ -1103,6 +1104,56 @@ def auditar_coerencia_readme_claude(ctx: Contexto) -> None:
             )
 
 
+_LINK_RELATIVO = re.compile(r"\]\(((?!https?://|#|mailto:)[^)]+)\)")
+
+
+def _links_mortos(texto: str, base: Path) -> list[str]:
+    """Alvos de link markdown relativos a `base` que não existem, fora de cerca e comentário."""
+    mortos = []
+    for alvo in _LINK_RELATIVO.findall(_sem_comentario_html(_fora_de_cerca(texto))):
+        partes = alvo.split()
+        caminho = partes[0].split("#")[0] if partes else ""
+        if caminho and not (base / caminho).exists():
+            mortos.append(caminho)
+    return mortos
+
+
+def auditar_links_mortos(ctx: Contexto) -> None:
+    """Link morto fora do `CLAUDE.md`: no `README.md` da raiz, nos ADRs e no diário.
+
+    Avaliação prática de 2026-12-10: só o `CLAUDE.md` era conferido, e um link morto em ADR,
+    diário ou README passava. O caminho é relativo ao ARQUIVO, como o markdown resolve.
+
+    Falha onde dá para corrigir: `README.md`, o índice de ADR e ADR ainda `proposed`. Aviso
+    onde o texto não pode ser editado: corpo de ADR aceito (imutável, regra 1 do índice) e o
+    diário (append-only) — lá a correção é uma emenda ou uma entrada nova, e reprovar o build
+    por um link que ninguém pode consertar ensinaria a ignorar o cheque (princípio 9).
+    """
+    alvos: list[tuple[Path, bool]] = []
+    readme = ctx.raiz / "README.md"
+    if readme.is_file():
+        alvos.append((readme, True))
+    if ctx.cfg.indice_adr.is_file():
+        alvos.append((ctx.cfg.indice_adr, True))
+    for d in ctx.adrs.values():
+        alvos.append((d["arquivo"], d["status"] == "proposed"))
+    pasta = ctx.cfg.pasta_diario
+    if pasta.is_dir():
+        alvos += [(p, True) for p in sorted(pasta.glob("README.md"))]
+        alvos += [(p, False) for p in sorted(pasta.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]*.md"))]
+    for arquivo, corrigivel in alvos:
+        try:
+            texto = arquivo.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for caminho in _links_mortos(texto, arquivo.parent):
+            msg = f"{ctx.rel(arquivo)} aponta para `{caminho}`, que não existe"
+            if corrigivel:
+                ctx.falhar(msg)
+            else:
+                ctx.avisar(f"{msg} — texto imutável: corrija numa emenda ou entrada nova")
+
+
 # --------------------------------------------------------------------------- #
 # Orquestração
 # --------------------------------------------------------------------------- #
@@ -1125,6 +1176,9 @@ CHECKS_GENERICOS = (
     auditar_guardas,
     auditar_sensores,
     auditar_config_versionada,
+    auditar_links_mortos,
+    auditar_imutabilidade_de_adr,
+    auditar_becos_apagados,
 )
 
 
