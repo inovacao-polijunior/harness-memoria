@@ -258,13 +258,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         return 0
-    if ferramenta not in FERRAMENTAS_DE_ESCRITA:
+    caminhos = _caminhos_escritos(ferramenta, evento)
+    if not caminhos:
         return 0
     # Os dois textos saem num ÚNICO JSON: o Claude Code lê um objeto por saída de hook, e
     # dois `print` seguidos seriam um stdout que não é JSON válido.
     partes = []
     if cfg.adr.injetar_por_caminho:
-        partes.append(_adrs_do_caminho(raiz, cfg, evento))
+        partes += [_adrs_do_caminho(raiz, cfg, evento, c) for c in caminhos]
     partes.append(_reafirmacao(raiz, cfg, evento))
     texto = "\n\n".join(p for p in partes if p)
     if texto:
@@ -291,7 +292,38 @@ def _reafirmacao(raiz, cfg: Config, evento: dict) -> str:
     return montar_mensagem(raiz, cfg, contagem)
 
 
-def _adrs_do_caminho(raiz, cfg: Config, evento: dict) -> str:
+def _caminhos_escritos(ferramenta: str, evento: dict) -> list[str]:
+    """Os arquivos que esta chamada vai escrever: o `file_path` da ferramenta de escrita, ou
+    os alvos de `>`, `>>` e `tee` de um comando de shell.
+
+    Avaliação prática de 2026-12-10 (ponto fraco 9): escrita por shell era invisível — não
+    injetava o ADR do caminho nem contava para a reafirmação, e a skill de init e o
+    `/encerrar-sessao` escreveram quase tudo por heredoc. Os alvos relativos são resolvidos
+    contra o `cwd` do evento. `/dev/null` e afins não são arquivo do projeto.
+    """
+    entrada = evento.get("tool_input")
+    if not isinstance(entrada, dict):
+        return []
+    if ferramenta in FERRAMENTAS_DE_ESCRITA:
+        caminho = entrada.get("file_path") or entrada.get("notebook_path")
+        return [caminho] if isinstance(caminho, str) and caminho else []
+    if ferramenta not in FERRAMENTAS_DE_SHELL:
+        return []
+    comando = entrada.get("command")
+    if not isinstance(comando, str):
+        return []
+    from harness_memoria.shell import alvos_de_escrita
+
+    cwd = str(evento.get("cwd") or os.getcwd())
+    saida = []
+    for alvo in alvos_de_escrita(comando):
+        if alvo.startswith("/dev/") or alvo.startswith("$") or alvo.startswith("&"):
+            continue
+        saida.append(alvo if os.path.isabs(alvo) else os.path.join(cwd, alvo))
+    return saida
+
+
+def _adrs_do_caminho(raiz, cfg: Config, evento: dict, caminho: str) -> str:
     """ADR-0009: os ADRs que o mapa "Qual ADR ler" aponta para o arquivo desta escrita.
 
     Mora neste processo, e não num hook próprio, porque este já roda síncrono em toda
@@ -302,12 +334,6 @@ def _adrs_do_caminho(raiz, cfg: Config, evento: dict) -> str:
     Uma vez por agente (`agent_id`) e por sessão; o `SessionStart` de compactação zera a
     lista.
     """
-    entrada = evento.get("tool_input")
-    caminho = isinstance(entrada, dict) and (
-        entrada.get("file_path") or entrada.get("notebook_path")
-    )
-    if not isinstance(caminho, str) or not caminho:
-        return ""
     try:
         rel = os.path.relpath(os.path.realpath(caminho), os.path.realpath(raiz))
     except ValueError:  # outro drive, no Windows
