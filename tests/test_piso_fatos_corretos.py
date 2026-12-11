@@ -126,3 +126,74 @@ def test_nao_rastreado_antigo_nao_registra_sessao_de_leitura(projeto: Path, tmp_
     tr2 = _transcript(tmp_path / "t2", [("Bash", {"command": "ls -la"}, False)])
     r, _ = _rodar(projeto, _evento(projeto, tr2), binf)
     assert _entradas(projeto) == antes, r.stderr
+
+
+# --------------------------------------------------------------------------- #
+# Revisão do PR #19, item 4: a primeira sessão depois do autoUpdate
+# --------------------------------------------------------------------------- #
+
+
+def _com_timestamp(transcript: Path) -> Path:
+    """O transcript real tem `timestamp` em cada linha: é daí que sai o início da sessão."""
+    import datetime as dt
+
+    agora = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    linhas = [json.loads(x) for x in transcript.read_text(encoding="utf-8").splitlines() if x]
+    for linha in linhas:
+        linha["timestamp"] = agora
+    transcript.write_text("\n".join(json.dumps(x) for x in linhas) + "\n", encoding="utf-8")
+    return transcript
+
+
+@precisa_de_git
+def test_sessao_de_leitura_com_marca_da_versao_anterior_nao_grava(projeto: Path, tmp_path: Path):
+    """Depois do autoUpdate, a marca no temp é da versão anterior: hash só do `git diff HEAD`.
+
+    A versão do PR #19 pôs os não rastreados no hash, então a primeira sessão só de leitura
+    via hash diferente e gravava uma entrada de piso sem fato nenhum — irreversível no
+    diário append-only. Sujeira e arquivo novo de ANTES da sessão não são desta sessão.
+    """
+    import hashlib
+    import os
+    import subprocess
+    import time
+
+    from harness_memoria.hooks import _comum as C
+
+    _repo_com_base(projeto)
+    (projeto / "CLAUDE.md").write_text("# mudado numa sessão antiga\n", encoding="utf-8")
+    velho = projeto / "rascunho-antigo.md"
+    velho.write_text("x\n", encoding="utf-8")
+    uma_hora = time.time() - 3600
+    os.utime(velho, (uma_hora, uma_hora))
+    diff = subprocess.run(
+        ["git", "-C", str(projeto), "diff", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout
+    h = hashlib.sha256(diff.encode("utf-8", "replace")).hexdigest()[:16]
+    (C.pasta_estado(projeto) / "diffstat_visto.txt").write_text(
+        f"diff-sha256:{h}\n CLAUDE.md | 2 +-\n", encoding="utf-8"
+    )
+    binf, _ = _claude_falso(tmp_path)
+    antes = _entradas(projeto)
+    tr = _com_timestamp(_transcript(tmp_path / "t", [("Read", {"file_path": "README.md"}, False)]))
+    r, _ = _rodar(projeto, _evento(projeto, tr), binf)
+    assert r.returncode == 0, r.stderr
+    assert _entradas(projeto) == antes, r.stderr
+
+
+@precisa_de_git
+def test_arquivo_novo_criado_durante_a_sessao_conta_mesmo_sem_marca(projeto: Path, tmp_path: Path):
+    """Sem marca (temp limpo), o arquivo criado depois do início da sessão é fato desta sessão;
+    o ignorado pelo `.gitignore` não conta."""
+    _repo_com_base(projeto)
+    binf, _ = _claude_falso(tmp_path)
+    tr = _com_timestamp(_transcript(tmp_path / "t", [("Bash", {"command": "python g.py"}, False)]))
+    (projeto / ".gitignore").write_text("build/\n", encoding="utf-8")
+    (projeto / "build").mkdir()
+    (projeto / "build" / "lixo.o").write_text("x\n", encoding="utf-8")
+    antes = _entradas(projeto)
+    r, _ = _rodar(projeto, _evento(projeto, tr), binf)
+    assert _entradas(projeto) == antes + 1, r.stderr
+    texto = _mes(projeto).read_text(encoding="utf-8")
+    assert ".gitignore" in texto
+    assert "lixo.o" not in texto

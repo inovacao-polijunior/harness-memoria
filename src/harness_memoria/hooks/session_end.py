@@ -236,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     # projeto deixou o worktree, e é a única data que o `diffstat` tem. O autoteste não
     # participa — ele é um dry run e não pode mover a linha de base de ninguém.
     marca = None if autoteste else _marca_anterior(raiz)
+    # Lido ANTES de regravar a marca: o mtime dela é o fallback do início da sessão.
+    inicio_da_sessao = None if autoteste else _inicio_da_sessao(evento.get("transcript_path"), raiz)
     # A impressão é calculada UMA vez e serve a dois consumidores: a comparação com a marca
     # anterior e a regravação. `git["diffstat"]` entra de carona porque `fatos_do_git` já
     # pagou aquele comando — o único custo novo aqui é o `git diff HEAD` do hash.
@@ -272,7 +274,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     # Escrita por shell DENTRO do projeto é escrita da sessão: a que só criou arquivo novo
     # por `cat >` era "sem mudança de estado" (avaliação prática de 2026-12-10, `run-06`).
-    for alvo in pelo_shell:
+    # E o arquivo novo (não rastreado, não ignorado) criado DURANTE a sessão também.
+    novos = [] if autoteste else _nao_rastreados_da_sessao(raiz, inicio_da_sessao)
+    for alvo in pelo_shell + novos:
         if _dentro(alvo, raiz) and alvo not in fatos["arquivos_escritos"]:
             fatos["arquivos_escritos"].append(alvo)
 
@@ -445,12 +449,17 @@ def _dentro(caminho: str, raiz: Path) -> bool:
     return True
 
 
-def _nao_rastreados(raiz: Path) -> str:
-    """Arquivos novos (fora do índice e do `.gitignore`), com tamanho e mtime. Nunca lança.
+def _nao_rastreados_da_sessao(raiz: Path, inicio: float | None) -> list[str]:
+    """Arquivos fora do índice e do `.gitignore` criados ou modificados DESDE `inicio`.
 
-    Entram na impressão porque o `git diff HEAD` não os vê: sem isto, a sessão que só cria
-    arquivo tinha a mesma impressão da anterior e não era registrada.
+    `git diff HEAD` não vê arquivo novo, então a sessão que só cria arquivo (por subagente,
+    por script) era "sem mudança de estado" (avaliação de 2026-12-10, `run-06`). Mas o
+    arquivo novo de ANTES da sessão não é dela: a primeira versão pôs todos os não
+    rastreados na impressão, e a sessão de leitura seguinte ao autoUpdate gravava entrada
+    vazia (revisão do PR #19). Sem `inicio` conhecido, nada conta. Nunca lança.
     """
+    if inicio is None:
+        return []
     try:
         r = subprocess.run(
             ["git", "-C", str(raiz), "ls-files", "--others", "--exclude-standard", "-z"],
@@ -458,19 +467,43 @@ def _nao_rastreados(raiz: Path) -> str:
             timeout=20,
         )
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return []
     if r.returncode != 0:
-        return ""
-    linhas = []
+        return []
+    novos = []
     for nome in r.stdout.decode("utf-8", "replace").split("\0")[:500]:
         if not nome:
             continue
         try:
-            st = (raiz / nome).stat()
-            linhas.append(f"{nome}\t{st.st_size}\t{st.st_mtime_ns}")
+            if (raiz / nome).stat().st_mtime >= inicio:
+                novos.append(str(raiz / nome))
         except OSError:
-            linhas.append(nome)
-    return "\n".join(linhas)
+            continue
+    return novos
+
+
+def _inicio_da_sessao(transcript: str | None, raiz: Path) -> float | None:
+    """Epoch do primeiro `timestamp` do transcript; senão, o mtime da marca (o fim da sessão
+    anterior deste projeto); senão `None`. Nunca lança."""
+    import datetime as dt
+
+    try:
+        with open(str(transcript or ""), encoding="utf-8", errors="replace") as f:
+            for _, linha in zip(range(200), f):
+                m = re.search(
+                    r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)?"',
+                    linha,
+                )
+                if m:
+                    fuso = m.group(3) if m.group(3) and m.group(3) != "Z" else "+00:00"
+                    base = dt.datetime.fromisoformat(m.group(1) + fuso).timestamp()
+                    return base + float("0" + (m.group(2) or ""))
+    except (OSError, ValueError):
+        pass
+    try:
+        return (C.pasta_estado(raiz) / _MARCA_DO_DIFF).stat().st_mtime
+    except OSError:
+        return None
 
 
 def _marca_anterior(raiz: Path) -> str | None:
@@ -542,7 +575,6 @@ def _impressao_do_diff(raiz: Path, stat: str | None = None) -> str:
         bruto = (r.stdout or "") if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         bruto = ""
-    bruto += "\n\0nao-rastreados\n" + _nao_rastreados(raiz)
     h = hashlib.sha256(bruto.encode("utf-8", "replace")).hexdigest()[:16]
     texto = _diffstat_agora(raiz) if stat is None else stat
     return f"{_PREFIXO_IMPRESSAO}{h}\n{texto}"
@@ -642,7 +674,7 @@ def _motivo_para_nao_registrar(
     """
     if fatos["arquivos_escritos"]:
         return None
-    if not git["diffstat"] and not git.get("nao_rastreados"):
+    if not git["diffstat"]:
         # Comando isolado deixou de qualificar: um `ls` num repo limpo é presença, não
         # resultado, e o diário é append-only — entrada sobre presença não se apaga depois.
         return "sessão sem mudança de estado — nada a registrar"
